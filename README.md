@@ -2,23 +2,23 @@
 
 <div align="center">
 
-<img src="assets/Moriarty-Logo.png" alt="Moriarty-Script" width="480"/>
+<img src="assets/Moriarty-Icon.png" alt="Moriarty-Script" width="192"/>
 
-#
+<h1>Moriarty</h1>
 
 **One-shot OPSEC hardening for Arch Linux.**
 
 Turn your machine into a moving target — randomized hardware identity, encrypted DNS and a locked-down kernel, in a single command.
 
-[![OS](https://img.shields.io/badge/OS-Arch_Linux-1793D1?logo=archlinux&logoColor=white)](https://archlinux.org)
-[![Shell](https://img.shields.io/badge/Shell-Bash-121011?logo=gnubash&logoColor=white)](https://www.gnu.org/software/bash/)
-[![License](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
+[![OS](https://img.shields.io/badge/OS-Arch_Linux-D42F3F?logo=archlinux&logoColor=E7E7DB)](https://archlinux.org)
+[![Shell](https://img.shields.io/badge/Shell-Bash-FF9700?logo=gnubash&logoColor=E7E7DB)](https://www.gnu.org/software/bash/)
+[![License](https://img.shields.io/badge/License-GPL_v3-D42F3F?logo=open-source-initiative&logoColor=E7E7DB)](LICENSE)
 
 </div>
 
 ## What it does
 
-`Moriarty-Script.sh` runs 8 sequential phases:
+`moriarty.sh` runs 8 sequential phases:
 
 | # | Phase | Description |
 |:-:|-------|-------------|
@@ -44,7 +44,7 @@ vm.mmap_rnd_bits = 32             vm.unprivileged_userfaultfd = 0
 net.ipv4.conf.all.rp_filter = 2   net.ipv6.conf.all.use_tempaddr = 2
 net.ipv4.tcp_syncookies = 1       net.ipv4.tcp_rfc1337 = 1
 ```
-*(full list in `Moriarty-Script.sh`)*
+*(full list in `moriarty.sh`)*
 
 </details>
 
@@ -66,7 +66,7 @@ Requires DNSSEC and no-logging — servers failing either check are rejected.
 ```bash
 git clone https://github.com/L1m4y/Moriarty-Script.git
 cd Moriarty-Script
-sudo bash Moriarty-Script.sh
+sudo bash moriarty.sh
 ```
 
 > [!IMPORTANT]
