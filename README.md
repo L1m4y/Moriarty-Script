@@ -6,13 +6,13 @@
 
 <h1>Moriarty</h1>
 
-**One-shot OPSEC hardening for Arch Linux.**
+**One-shot PRIVACY hardening for Arch Linux.**
 
 A single-command configuration profile: per-boot hardware identity, encrypted DNS and a tightened kernel.
 
-[![OS](https://img.shields.io/badge/OS-Arch_Linux-1793D1?logo=archlinux&logoColor=E7E7DB)](https://archlinux.org)
-[![Shell](https://img.shields.io/badge/Shell-Bash-4EAA25?logo=gnubash&logoColor=FFFFFF)](https://www.gnu.org/software/bash/)
-[![License](https://img.shields.io/badge/License-GPL_3.0-3DA639?logo=open-source-initiative&logoColor=FFFFFF)](LICENSE)
+[![OS](https://img.shields.io/badge/OS-Arch_Linux-D42F3F?logo=archlinux&logoColor=E7E7DB)](https://archlinux.org)
+[![Shell](https://img.shields.io/badge/Shell-Bash-FF9700?logo=gnubash&logoColor=FFFFFF)](https://www.gnu.org/software/bash/)
+[![License](https://img.shields.io/badge/License-GPL_3.0-D42F3F?logo=open-source-initiative&logoColor=FFFFFF)](LICENSE)
 
 </div>
 
@@ -23,7 +23,7 @@ A single-command configuration profile: per-boot hardware identity, encrypted DN
 | # | Phase | Description |
 |:-:|-------|-------------|
 | 1 | **Dependencies** | Installs `dnscrypt-proxy` and `bind` (for `dig`) via pacman |
-| 2 | **Sysctl hardening** | 38 kernel/network tunables: hides kernel pointers and dmesg, ASLR, ptrace/BPF/io_uring limits, ICMP and redirect controls, disabled SysRq, core dumps. Values already provided by the kernel or `systemd` (like `rp_filter=2` and `protected_{hardlinks,symlinks}`) are not repeated |
+| 2 | **Sysctl hardening** | 37 kernel/network tunables: hides kernel pointers and dmesg, ASLR, BPF and io_uring limits, redirect and martian controls, disabled SysRq, core dumps. Values already provided by the kernel or `systemd` (like `rp_filter=2` and `protected_{hardlinks,symlinks}`) are not repeated |
 | 3 | **Module blacklist** | Disables 27 obscure protocols and filesystems (`dccp`, `sctp`, `x25`, `atm`, `hfs`, `cramfs`, `squashfs`...) through `install ... /bin/false`. Built-in modules and manual `insmod` are not covered; `squashfs` is included, so Live ISO / install media will not mount unless the module is available |
 | 4 | **Identity per boot** | NetworkManager derives MAC, DHCP client-id, DHCPv6 DUID and IPv6 interface-ID from one per-boot `stable-id`: identity is stable while a boot lasts and rotates after every reboot. No hostname is sent over DHCP and IPv6 privacy extensions are enabled |
 | 5 | **Encrypted DNS** | `dnscrypt-proxy` on `127.0.0.1:53`, DNSSEC- and no-log-required, DNS-filtering disabled. NM's own DNS is switched off so queries cannot leak through it |
@@ -56,7 +56,7 @@ Full list in `moriarty.sh`.
 |----------|----------|-------|
 | `quad9-dnscrypt-ip4-nofilter-pri` | Quad9 | DNSSEC, no filtering, no-logging |
 | `dns.digitale-gesellschaft.ch` | Digital Society (CH) | DNSSEC, no-logging |
-| bootstrap: `9.9.9.9` | Quad9 | plaintext, only to fetch the resolver list |
+| bootstrap: `9.9.9.9`, `149.112.112.112` | Quad9 | plaintext, only to fetch the resolver list |
 
 Requires DNSSEC and no logging; servers failing either check are rejected. The bootstrap query is sent in clear text because the resolver list has to be fetched before dnscrypt can answer.
 
@@ -71,7 +71,7 @@ sudo bash moriarty.sh            # apply
 sudo bash moriarty.sh --dry-run # show what would change first
 ```
 
-Undo any apply:
+Restore the files changed by an apply:
 
 ```bash
 sudo ./moriarty-restore.sh /root/opsec-backup.<timestamp>
@@ -108,7 +108,6 @@ sudo ./moriarty-restore.sh /root/opsec-backup.<timestamp>
 > [!WARNING]
 > The script replaces system-wide DNS and network configuration. Review before running on managed systems, containers, VMs, static-IP deployments, or machines using 802.1X or captive portals. Encrypted DNS hides the resolver from the network, not the destination: the TCP connections and, in most cases, the HTTPS SNI remain visible. This is not an anonymity tool.
 
-## License
-
-Distributed under the [GPL-3.0](LICENSE) license.
-
+<div align="center">
+<i>“He is the organiser of half that is evil and nearly all that is undetected.”</i>
+</div>
