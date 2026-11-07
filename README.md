@@ -12,7 +12,7 @@ A single-command configuration profile: per-boot hardware identity, encrypted DN
 
 [![OS](https://img.shields.io/badge/OS-Arch_Linux-D42F3F?logo=archlinux&logoColor=E7E7DB)](https://archlinux.org)
 [![Shell](https://img.shields.io/badge/Shell-Bash-FF9700?logo=gnubash&logoColor=FFFFFF)](https://www.gnu.org/software/bash/)
-[![License](https://img.shields.io/badge/License-GPL_3.0-D42F3F?logo=open-source-initiative&logoColor=FFFFFF)](LICENSE)
+[![License](https://img.shields.io/badge/License-GPLv3-D42F3F?logo=open-source-initiative&logoColor=FFFFFF)](LICENSE)
 
 </div>
 
