@@ -49,6 +49,30 @@ run_root() {
 
 log() { printf '%s\n' "$*"; }
 
+# Both scripts source one restore-policy file; exercise each shared allowlist.
+if bash -c '
+  source "$1/lib/restore-policy.sh"
+  restore_sysctl_key_allowed kernel.kptr_restrict &&
+    ! restore_sysctl_key_allowed kernel.randomize_va_space &&
+    restore_networkmanager_identity_field_allowed connection.stable-id &&
+    ! restore_networkmanager_identity_field_allowed connection.autoconnect &&
+    restore_systemd_unit_allowed dnscrypt-proxy.service &&
+    ! restore_systemd_unit_allowed sshd.service
+' _ "$PROG_DIR"; then
+  pass 'shared restore policy accepts managed values and rejects unknown values'
+else
+  fail 'shared restore policy accepts managed values and rejects unknown values'
+fi
+
+# Apply and restore entry points must report the same release version.
+apply_version=$("$PROG_DIR/moriarty.sh" --version | awk '{print $2}')
+restore_version=$("$PROG_DIR/moriarty-restore.sh" --version | awk '{print $2}')
+if [[ "$apply_version" == "$restore_version" ]]; then
+  pass 'apply and restore script versions stay synchronized'
+else
+  fail "apply and restore versions differ ($apply_version vs $restore_version)"
+fi
+
 # Basic CLI behavior (root not required).
 assert_exit 0 "$PROG_DIR/moriarty.sh" --help
 pass 'help exits 0'
@@ -329,6 +353,15 @@ else
   printf '%s\n' quad9-dnscrypt-ip4-nofilter-pri dns.digitale-gesellschaft.ch
 fi
 MOCK
+cat >"$check_bin/modinfo" <<'MOCK'
+#!/usr/bin/env bash
+if [[ "${FAKE_BBR_MODULE_PRESENT:-0}" == 1 &&
+  "${1:-}" == '-F' && "${2:-}" == 'filename' && "${3:-}" == 'tcp_bbr' ]]; then
+  printf '%s\n' '/usr/lib/modules/mock/kernel/net/ipv4/tcp_bbr.ko.zst'
+  exit 0
+fi
+exit 1
+MOCK
 cat >"$check_bin/modprobe" <<'MOCK'
 #!/usr/bin/env bash
 module=${!#:-}
@@ -413,6 +446,7 @@ run_check_fixture() {
     FAKE_DNSCRYPT_LIST_FAIL="${FAKE_DNSCRYPT_LIST_FAIL-0}" \
     FAKE_DNSCRYPT_LIST_DROP="${FAKE_DNSCRYPT_LIST_DROP-0}" \
     FAKE_DNSCRYPT_VERSION="${FAKE_DNSCRYPT_VERSION-2.1.21}" \
+    FAKE_BBR_MODULE_PRESENT="${FAKE_BBR_MODULE_PRESENT-0}" \
     bash "$PROG_DIR/moriarty.sh" --check --no-color "$@" >"$output" 2>&1 || rc=$?
   return "$rc"
 }
@@ -547,6 +581,19 @@ else
   fail 'check fails on a performance sysctl mismatch'
 fi
 
+no_bbr_map="$WORK_DIR/check-no-bbr.map"
+awk -F '\t' -v OFS='\t' '$1 == "net.ipv4.tcp_available_congestion_control" { $2 = "reno cubic" } { print }' \
+  "$check_map" >"$no_bbr_map"
+if FAKE_BBR_MODULE_PRESENT=1 SYSCTL_MAP="$no_bbr_map" \
+  run_check_fixture "$check_root" "$WORK_DIR/check-bbr-unloaded.out" --performance bbr &&
+  grep -q 'tcp_bbr is installed but not loaded' "$WORK_DIR/check-bbr-unloaded.out" &&
+  ! grep -q 'no settings are applicable on this kernel' "$WORK_DIR/check-bbr-unloaded.out"; then
+  pass 'check gives a specific warning for an installed but unloaded BBR module'
+else
+  fail 'check gives a specific warning for an installed but unloaded BBR module'
+  cat "$WORK_DIR/check-bbr-unloaded.out" >&2
+fi
+
 if ! FAKE_DNSCRYPT_LIST_FAIL=1 run_check_fixture "$check_root" "$WORK_DIR/check-resolver-fail.out" &&
   grep -q 'could not enumerate resolver metadata' "$WORK_DIR/check-resolver-fail.out"; then
   pass 'check fails when resolver metadata cannot be enumerated'
@@ -640,6 +687,47 @@ if bash -c '
   pass 'locked BPF pending-reboot loads despite foreign sysctl errors'
 else
   fail 'locked BPF pending-reboot loads despite foreign sysctl errors'
+fi
+
+# Rollback must continue after a malformed auxiliary snapshot and report failure.
+rollback_bin="$WORK_DIR/rollback-bin"
+rollback_backup="$WORK_DIR/rollback-backup"
+rollback_log="$WORK_DIR/rollback.log"
+mkdir -p "$rollback_bin" "$rollback_backup"
+for tool in nmcli sysctl systemctl; do
+  cat >"$rollback_bin/$tool" <<'MOCK'
+#!/usr/bin/env bash
+printf '%s %s\n' "${0##*/}" "$*" >>"$ROLLBACK_LOG"
+exit 0
+MOCK
+  chmod +x "$rollback_bin/$tool"
+done
+: >"$rollback_backup/MANIFEST"
+printf '%s\n' '11111111-1111-1111-1111-111111111111|connection.stable-id|%%%' \
+  >"$rollback_backup/networkmanager-identity.tsv"
+printf 'kernel.kptr_restrict\tMQ==\n' >"$rollback_backup/sysctl-runtime.tsv"
+printf 'dnscrypt-proxy.service\tenabled\tactive\n' >"$rollback_backup/systemd-units.tsv"
+if PATH="$rollback_bin:$PATH" ROLLBACK_LOG="$rollback_log" \
+  bash -c '
+    source "$1/moriarty.sh"
+    trap - EXIT
+    BACKUP_DIR=$2
+    MANIFEST=$2/MANIFEST
+    CHANGES_STARTED=1
+    rollback_changes
+  ' _ "$PROG_DIR" "$rollback_backup" >"$WORK_DIR/rollback.out" 2>&1; then
+  fail 'rollback reports incomplete restoration after invalid snapshot data'
+else
+  if grep -q 'sysctl -w kernel.kptr_restrict=1' "$rollback_log" &&
+    grep -q 'systemctl enable dnscrypt-proxy.service' "$rollback_log" &&
+    grep -q 'systemctl start dnscrypt-proxy.service' "$rollback_log"; then
+    pass 'rollback continues through sysctl and systemd after invalid identity snapshot'
+    pass 'rollback returns failure when an auxiliary snapshot cannot be restored'
+  else
+    fail 'rollback continues through sysctl and systemd after invalid identity snapshot'
+    cat "$rollback_log" >&2
+    cat "$WORK_DIR/rollback.out" >&2
+  fi
 fi
 
 # Apply and restore must share one lock.
@@ -808,10 +896,34 @@ else
 fi
 chmod 0700 "$backup"
 
+# MORIARTY_ROOT must never fall back to real host backups.
+isolated_empty_root=$(mktemp -d "$WORK_DIR/restore-empty-root.XXXXXX")
+isolated_list=$(MORIARTY_ROOT="$isolated_empty_root" \
+  "$PROG_DIR/moriarty-restore.sh" --list 2>&1)
+if [[ "$isolated_list" != *"$backup"* ]]; then
+  pass 'isolated restore listing never exposes host backups'
+else
+  fail 'isolated restore listing never exposes host backups'
+fi
+if MORIARTY_ROOT="$isolated_empty_root" \
+  "$PROG_DIR/moriarty-restore.sh" --dry-run >"$WORK_DIR/restore-empty.out" 2>&1; then
+  fail 'isolated restore refuses automatic host backup fallback'
+else
+  pass 'isolated restore refuses automatic host backup fallback'
+fi
+if MORIARTY_ROOT="$isolated_empty_root" \
+  "$PROG_DIR/moriarty-restore.sh" --dry-run "$backup" >"$WORK_DIR/restore-host-explicit.out" 2>&1; then
+  fail 'isolated restore rejects an explicit backup outside its root'
+else
+  pass 'isolated restore rejects an explicit backup outside its root'
+fi
+rm -rf "$isolated_empty_root"
+
 # Real restore against an isolated root with mocked service tools.
 restore_bin="$WORK_DIR/restore-bin"
 restore_root=$(mktemp -d "$WORK_DIR/restore-root.XXXXXX")
-restore_backup=$(mktemp -d /root/moriarty-backup.RESTORE.XXXXXX)
+mkdir -p "$restore_root/root"
+restore_backup=$(mktemp -d "$restore_root/root/moriarty-backup.RESTORE.XXXXXX")
 restore_log="$WORK_DIR/restore.log"
 mkdir -p "$restore_bin"
 for tool in systemctl nmcli sysctl; do
@@ -822,13 +934,20 @@ exit 0
 MOCK
   chmod +x "$restore_bin/$tool"
 done
+cat >"$restore_bin/rm" <<'MOCK'
+#!/usr/bin/env bash
+printf 'rm %s\n' "$*" >>"$RESTORE_LOG"
+exec /usr/bin/rm "$@"
+MOCK
+chmod +x "$restore_bin/rm"
 
 chmod 0700 "$restore_backup"
 mkdir -p \
   "$restore_backup/etc/avahi" \
   "$restore_backup/etc/NetworkManager/conf.d" \
   "$restore_root/etc/avahi" \
-  "$restore_root/etc/NetworkManager/conf.d"
+  "$restore_root/etc/NetworkManager/conf.d" \
+  "$restore_root/etc/sysctl.d"
 printf 'original-avahi\n' >"$restore_backup/etc/avahi/avahi-daemon.conf"
 chmod 0644 "$restore_backup/etc/avahi/avahi-daemon.conf"
 ln -s /run/systemd/resolve/stub-resolv.conf "$restore_backup/etc/resolv.conf"
@@ -836,6 +955,7 @@ printf 'changed-by-moriarty\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
 chmod 0600 "$restore_root/etc/avahi/avahi-daemon.conf"
 printf 'nameserver 127.0.0.1\n' >"$restore_root/etc/resolv.conf"
 printf '[main]\ndns=none\n' >"$restore_root/etc/NetworkManager/conf.d/90-dns-none.conf"
+printf '# created by test\n' >"$restore_root/etc/sysctl.d/99-moriarty-hardening.conf"
 
 {
   printf '# moriarty-manifest-v2\n'
@@ -844,6 +964,7 @@ printf '[main]\ndns=none\n' >"$restore_root/etc/NetworkManager/conf.d/90-dns-non
   printf 'modified\t/etc/resolv.conf\tlink:%s\n' \
     "$(printf '/run/systemd/resolve/stub-resolv.conf' | base64 -w0)"
   printf 'created\t/etc/NetworkManager/conf.d/90-dns-none.conf\t-\n'
+  printf 'created\t/etc/sysctl.d/99-moriarty-hardening.conf\t-\n'
 } >"$restore_backup/MANIFEST"
 chmod 0600 "$restore_backup/MANIFEST"
 
@@ -867,9 +988,9 @@ chmod 0600 "$restore_backup"/*.tsv
 chown -R root:root "$restore_backup"
 
 if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" \
-  "$PROG_DIR/moriarty-restore.sh" --yes "$restore_backup" \
+  "$PROG_DIR/moriarty-restore.sh" --yes \
   >"$WORK_DIR/restore-real.out" 2>&1; then
-  pass 'real restore completes against an isolated root'
+  pass 'real restore discovers its backup inside MORIARTY_ROOT and completes'
 else
   fail 'real restore completes against an isolated root'
   cat "$WORK_DIR/restore-real.out" >&2
@@ -886,10 +1007,19 @@ if [[ -L "$restore_root/etc/resolv.conf" &&
 else
   fail 'real restore restores symlinks without following them'
 fi
-if [[ ! -e "$restore_root/etc/NetworkManager/conf.d/90-dns-none.conf" ]]; then
+if [[ ! -e "$restore_root/etc/NetworkManager/conf.d/90-dns-none.conf" &&
+  ! -e "$restore_root/etc/sysctl.d/99-moriarty-hardening.conf" ]]; then
   pass 'real restore removes files that did not exist before apply'
 else
   fail 'real restore removes files that did not exist before apply'
+fi
+
+rm_sysctl_line=$(grep -n 'rm -f -- .*sysctl.d/99-moriarty-hardening.conf' "$restore_log" | cut -d: -f1)
+rm_nm_line=$(grep -n 'rm -f -- .*NetworkManager/conf.d/90-dns-none.conf' "$restore_log" | cut -d: -f1)
+if [[ -n "$rm_sysctl_line" && -n "$rm_nm_line" && "$rm_sysctl_line" -lt "$rm_nm_line" ]]; then
+  pass 'restore removes created manifest entries in reverse order'
+else
+  fail 'restore removes created manifest entries in reverse order'
 fi
 if grep -q 'nmcli connection modify 11111111-1111-1111-1111-111111111111 ipv4.dns 9.9.9.9' "$restore_log" &&
   grep -q 'connection.stable-id stable' "$restore_log"; then
@@ -914,6 +1044,32 @@ if [[ -z "$(find "$restore_root" -name '.moriarty-restore.*' -print -quit)" ]] &
   pass 'real restore leaves no temporary files behind'
 else
   fail 'real restore leaves no temporary files behind'
+fi
+
+# Corrupt auxiliary state must be rejected before any manifest file is changed.
+invalid_state_backup="$restore_root/root/moriarty-backup.INVALID"
+mkdir -m 0700 "$invalid_state_backup"
+mkdir -p "$invalid_state_backup/etc/avahi"
+printf 'original-before-restore\n' >"$invalid_state_backup/etc/avahi/avahi-daemon.conf"
+printf '# moriarty-manifest-v2\nmodified\t/etc/avahi/avahi-daemon.conf\t%s\n' \
+  "$(sha256sum "$invalid_state_backup/etc/avahi/avahi-daemon.conf" | awk '{print $1}')" \
+  >"$invalid_state_backup/MANIFEST"
+chmod 0600 "$invalid_state_backup/MANIFEST"
+printf '%s|connection.stable-id|%s\n' "$uuid" '%%%' >"$invalid_state_backup/networkmanager-identity.tsv"
+chmod 0600 "$invalid_state_backup/networkmanager-identity.tsv"
+printf 'must-not-change-before-validation\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
+if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" \
+  "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" \
+  >"$WORK_DIR/restore-invalid-state.out" 2>&1; then
+  fail 'corrupt auxiliary snapshot is rejected before applying files'
+else
+  if [[ "$(cat "$restore_root/etc/avahi/avahi-daemon.conf")" == 'must-not-change-before-validation' ]] &&
+    ! grep -q 'Restoring managed files:' "$WORK_DIR/restore-invalid-state.out"; then
+    pass 'corrupt auxiliary snapshot is rejected before applying files'
+  else
+    fail 'corrupt auxiliary snapshot is rejected before applying files'
+    cat "$WORK_DIR/restore-invalid-state.out" >&2
+  fi
 fi
 
 rm -rf "$restore_root" "$restore_backup"
