@@ -149,6 +149,76 @@ else
   fail 'dry-run reports --skip-dns'
 fi
 
+# Sysctl compatibility and opt-in performance profiles.
+"$PROG_DIR/moriarty.sh" --dry-run --yes --no-color >"$WORK_DIR/dry-default.out" 2>&1 || true
+if grep -q 'performance: none' "$WORK_DIR/dry-default.out"; then
+  pass 'dry-run reports performance: none by default'
+else
+  fail 'dry-run reports performance: none by default'
+fi
+assert_exit 1 "$PROG_DIR/moriarty.sh" --dry-run --performance turbo
+pass 'invalid performance profile exits 1'
+
+balanced_sysctl="$WORK_DIR/sysctl-balanced.conf"
+strict_sysctl="$WORK_DIR/sysctl-strict.conf"
+bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  build_sysctl_candidate "$2"
+  PROFILE=strict
+  build_sysctl_candidate "$3"
+' _ "$PROG_DIR" "$balanced_sysctl" "$strict_sysctl"
+if ! grep -Eq '^net\.ipv4\.conf\..*\.arp_filter' "$balanced_sysctl" &&
+  ! grep -Eq '^net\.ipv4\.tcp_synack_retries' "$balanced_sysctl" &&
+  ! grep -Eq '^kernel\.sysrq' "$balanced_sysctl"; then
+  pass 'balanced profile omits arp_filter, tcp_synack_retries and sysrq'
+else
+  fail 'balanced profile omits arp_filter, tcp_synack_retries and sysrq'
+fi
+if grep -Eq '^kernel\.sysrq = 0$' "$strict_sysctl"; then
+  pass 'strict profile disables SysRq'
+else
+  fail 'strict profile disables SysRq'
+fi
+
+mock_sysctl="$WORK_DIR/mock-sysctl"
+mkdir -p "$mock_sysctl"
+cat >"$mock_sysctl/sysctl" <<'MOCK'
+#!/usr/bin/env bash
+if [[ "$1" == '-n' && "$2" == 'net.ipv4.tcp_available_congestion_control' ]]; then
+  printf 'reno cubic bbr\n'
+  exit 0
+fi
+exit 1
+MOCK
+chmod +x "$mock_sysctl/sysctl"
+
+for mode in none bbr balanced; do
+  perf_out="$WORK_DIR/perf-$mode.conf"
+  PATH="$mock_sysctl:$PATH" bash -c '
+    source "$1/moriarty.sh"
+    trap - EXIT
+    PERFORMANCE=$2
+    build_performance_candidate "$3"
+  ' _ "$PROG_DIR" "$mode" "$perf_out"
+done
+if [[ ! -s "$WORK_DIR/perf-none.conf" ]]; then
+  pass 'performance profile defaults to no tuning'
+else
+  fail 'performance profile defaults to no tuning'
+fi
+if grep -q 'tcp_congestion_control = bbr' "$WORK_DIR/perf-bbr.conf" &&
+  ! grep -q 'tcp_max_syn_backlog' "$WORK_DIR/perf-bbr.conf"; then
+  pass 'performance bbr only sets BBR and fq'
+else
+  fail 'performance bbr only sets BBR and fq'
+fi
+if grep -q 'tcp_max_syn_backlog = 8192' "$WORK_DIR/perf-balanced.conf"; then
+  pass 'performance balanced includes TCP backlog tuning'
+else
+  fail 'performance balanced includes TCP backlog tuning'
+fi
+
 # Apply and restore must share one lock.
 apply_lock=$(grep -m1 '^LOCK_FILE=' "$PROG_DIR/moriarty.sh" | cut -d= -f2-)
 restore_lock=$(grep -m1 '^LOCK_FILE=' "$PROG_DIR/moriarty-restore.sh" | cut -d= -f2-)

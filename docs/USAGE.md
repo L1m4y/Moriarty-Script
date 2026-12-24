@@ -17,7 +17,8 @@ sudo bash moriarty.sh --yes --profile balanced
 | Phase | File or service |
 | --- | --- |
 | dependencies | `pacman -S --needed dnscrypt-proxy bind` |
-| sysctl | `/etc/sysctl.d/99-moriarty-hardening.conf`, `/etc/sysctl.d/99-moriarty-performance.conf` |
+| sysctl | `/etc/sysctl.d/99-moriarty-hardening.conf` |
+| performance (opt-in) | `/etc/sysctl.d/99-moriarty-performance.conf` and `/etc/modules-load.d/99-moriarty-bbr.conf` only with `--performance bbr` or `balanced`; removed with the default `none` |
 | modules | `/etc/modprobe.d/99-moriarty-blacklist.conf` |
 | identity | `/etc/NetworkManager/conf.d/00-moriarty-identity.conf` |
 | profile DNS | `90-dns-none.conf` plus per-profile `ipv4/ipv6.dns` and `ignore-auto-dns` |
@@ -73,6 +74,23 @@ Use component flags when required by the deployment:
 Contradictory combinations (`--skip-network` with `--force-profile-dns` or
 `--force-profile-identity`, `--skip-identity` with `--force-profile-identity`,
 `--skip-dns` with `--force-profile-dns`) are rejected before any change.
+
+## Performance profile
+
+Network tuning is not part of the security policy and is disabled by default.
+Without `--performance`, Moriarty leaves qdisc, congestion control and TCP
+tuning untouched, and removes `/etc/sysctl.d/99-moriarty-performance.conf` and
+`/etc/modules-load.d/99-moriarty-bbr.conf` left by earlier versions (both are
+backed up and restorable).
+
+- `--performance bbr`: sets `net.core.default_qdisc=fq` and
+  `net.ipv4.tcp_congestion_control=bbr` when BBR is available. If BBR cannot be
+  loaded, no performance settings are written.
+- `--performance balanced`: the same, plus `net.ipv4.tcp_max_syn_backlog=8192`
+  and `net.ipv4.tcp_slow_start_after_idle=0`.
+
+BBR and `fq` are not universally better than `fq_codel`, `cake` or a user-managed
+queue discipline. Test on your network before enabling them.
 - `--skip-avahi`: leaves Avahi publishing untouched.
 - `--skip-ufw`: leaves the UFW sysctl file untouched.
 

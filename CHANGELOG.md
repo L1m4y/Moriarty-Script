@@ -15,6 +15,18 @@
   configuration (not just from the presence of `90-dns-none.conf`), so a later
   file overriding `dns=default` is detected and reported as a mismatch.
 
+### Changed
+- Removed `net.ipv4.conf.*.arp_filter=1` and
+  `net.ipv4.tcp_synack_retries=2` from the `balanced` profile; neither is a
+  universal hardening control and both can harm multi-interface or lossy links.
+- `kernel.sysrq=0` now applies only to `strict`; `balanced` preserves the
+  kernel value.
+- Network performance tuning is opt-in via `--performance none|balanced|bbr`
+  and defaults to `none`. A default hardening run no longer changes qdisc,
+  congestion control or TCP tuning and removes previous Moriarty performance
+  files (backed up). Documented the availability trade-offs of `oops_limit`,
+  `panic`, SysRq and IPv6-only/LAN discovery.
+
 ## 2.3.4
 
 ### Fixed
