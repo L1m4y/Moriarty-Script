@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.3.5
+## 2.4.0
 
 ### Fixed
 - `--skip-network` no longer leaves NetworkManager free to overwrite

@@ -10,7 +10,7 @@ IFS=$'\n\t'
 export LC_ALL=C
 
 PROG=${0##*/}
-VERSION='2.3.5'
+VERSION='2.4.0'
 
 PROFILE='balanced'
 PERFORMANCE='none'
