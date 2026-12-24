@@ -10,7 +10,7 @@ IFS=$'\n\t'
 export LC_ALL=C
 
 PROG=${0##*/}
-VERSION='2.4.2'
+VERSION='2.4.3'
 
 PROFILE='balanced'
 PERFORMANCE='none'
@@ -1177,6 +1177,23 @@ verify_resolver_metadata() {
     die 'pinned resolver metadata could not be verified or no longer satisfies the filters; refusing to continue'
 }
 
+dnscrypt_query_ok() {
+  local attempts=${1:-3} delay=${2:-1}
+  local attempt answer
+
+  for ((attempt = 1; attempt <= attempts; attempt++)); do
+    if answer=$(dig @127.0.0.1 example.com A +time=2 +tries=1 +short 2>/dev/null) &&
+      [[ -n "$answer" ]]; then
+      return 0
+    fi
+    if ((attempt < attempts)); then
+      sleep "$delay"
+    fi
+  done
+
+  return 1
+}
+
 start_dnscrypt() {
   dnscrypt-proxy -check -config /etc/dnscrypt-proxy/dnscrypt-proxy.toml >/dev/null ||
     die 'dnscrypt-proxy rejected its configuration'
@@ -1186,13 +1203,10 @@ start_dnscrypt() {
     die 'could not enable dnscrypt-proxy.service'
   systemctl restart dnscrypt-proxy.service ||
     die 'dnscrypt-proxy failed to start; run journalctl -u dnscrypt-proxy'
-  for _ in {1..15}; do
-    if dig @127.0.0.1 example.com +short +time=2 +tries=1 2>/dev/null | grep -q .; then
-      ok 'DNSCrypt answers locally'
-      return 0
-    fi
-    sleep 2
-  done
+  if dnscrypt_query_ok 15 2; then
+    ok 'DNSCrypt answers locally'
+    return 0
+  fi
   die 'DNSCrypt did not answer on 127.0.0.1:53; resolver routing was not changed'
 }
 
@@ -1247,10 +1261,10 @@ verify_dns() {
   else
     record_status 'mismatch' 'dnscrypt-proxy.service is not active'
   fi
-  if dig @127.0.0.1 example.com +time=3 +tries=1 +short 2>/dev/null | grep -q .; then
+  if dnscrypt_query_ok; then
     report_line 'applied' 'direct DNSCrypt query succeeded'
   else
-    record_status 'mismatch' 'direct DNSCrypt query failed'
+    record_status 'mismatch' 'direct DNSCrypt query failed after retries'
   fi
   if dig example.com +time=3 +tries=1 +short 2>/dev/null | grep -q .; then
     report_line 'applied' 'system resolver query succeeded'

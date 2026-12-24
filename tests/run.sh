@@ -265,6 +265,16 @@ exit 0
 MOCK
 cat >"$check_bin/dig" <<'MOCK'
 #!/usr/bin/env bash
+if [[ ${FAKE_DIG_FAIL_FIRST:-0} == 1 ]]; then
+  state=${FAKE_DIG_STATE:?}
+  count=0
+  if [[ -f "$state" ]]; then
+    read -r count <"$state"
+  fi
+  count=$((count + 1))
+  printf '%s\n' "$count" >"$state"
+  ((count > 1)) || exit 1
+fi
 [[ ${FAKE_DIG_OK:-1} == 1 ]] || exit 1
 printf '93.184.216.34\n'
 MOCK
@@ -389,6 +399,8 @@ run_check_fixture() {
     FAKE_ACTIVE="${FAKE_ACTIVE-dnscrypt-proxy.service}" \
     FAKE_ENABLED="${FAKE_ENABLED-}" \
     FAKE_DIG_OK="${FAKE_DIG_OK-1}" \
+    FAKE_DIG_FAIL_FIRST="${FAKE_DIG_FAIL_FIRST-0}" \
+    FAKE_DIG_STATE="${FAKE_DIG_STATE:-$WORK_DIR/dig-state}" \
     FAKE_GETENT_OK="${FAKE_GETENT_OK-1}" \
     FAKE_RESOLVECTL="${FAKE_RESOLVECTL-127.0.0.1}" \
     FAKE_NM_MODE="${FAKE_NM_MODE-none}" \
@@ -410,6 +422,25 @@ if run_check_fixture "$check_root" "$WORK_DIR/check-good.out"; then
 else
   fail 'check passes on a complete fixture'
   cat "$WORK_DIR/check-good.out" >&2
+fi
+
+# A single transient direct DNS query failure must be retried by --check.
+dig_retry_state="$WORK_DIR/check-dig-retry.state"
+rm -f -- "$dig_retry_state"
+if FAKE_DIG_FAIL_FIRST=1 FAKE_DIG_STATE="$dig_retry_state" \
+  run_check_fixture "$check_root" "$WORK_DIR/check-dig-retry.out" &&
+  [[ $(cat "$dig_retry_state") -ge 3 ]]; then
+  pass 'check retries a transient direct DNSCrypt query failure'
+else
+  fail 'check retries a transient direct DNSCrypt query failure'
+  cat "$WORK_DIR/check-dig-retry.out" >&2
+fi
+
+if ! FAKE_DIG_OK=0 run_check_fixture "$check_root" "$WORK_DIR/check-dig-fail.out" &&
+  grep -q 'direct DNSCrypt query failed after retries' "$WORK_DIR/check-dig-fail.out"; then
+  pass 'check still reports DNSCrypt failure after all retries'
+else
+  fail 'check still reports DNSCrypt failure after all retries'
 fi
 
 if ! FAKE_ACTIVE='' run_check_fixture "$check_root" "$WORK_DIR/check-dnscrypt-off.out"; then
