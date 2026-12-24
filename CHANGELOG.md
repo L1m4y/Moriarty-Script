@@ -1,5 +1,82 @@
 # Changelog
 
+## 2.4.11
+
+### Fixed
+- `MORIARTY_ROOT` now strictly confines backup discovery, listing and explicit
+  backup validation to the isolated root. Restore cannot silently select or
+  accept a real `/root/moriarty-backup.*` directory.
+- Documented that `MORIARTY_ROOT` redirects filesystem paths only; tests must
+  mock system and kernel tools because it does not virtualize host services.
+- Added regression tests for host-backup listing, implicit fallback and
+  explicit paths outside the isolated root.
+
+## 2.4.10
+
+### Fixed
+- The standalone restore now validates the contents of NetworkManager, sysctl
+  and systemd auxiliary snapshots before changing any managed file. Invalid
+  UUIDs, disallowed fields/keys/units or malformed Base64 data are rejected
+  during preflight instead of aborting after a partial restore.
+- Added a regression test proving a corrupt NetworkManager identity snapshot
+  cannot leave manifest-managed files partially restored.
+- The preflight parses tab-delimited snapshots using an explicit tab byte before validation.
+- Corrupt Base64 test fixtures now use literal percent strings without printf format ambiguity.
+- Apply and restore script versions are checked by the regression suite.
+
+## 2.4.9
+
+### Fixed
+- The read-only performance check now reports the specific reason BBR settings
+  are unavailable. An installed but unloaded `tcp_bbr` module is no longer
+  followed by the misleading generic "no settings are applicable" warning.
+  `--check` still does not load modules or change the system.
+
+## 2.4.8
+
+### Fixed
+- Restore allowlists for sysctl keys, NetworkManager identity fields and
+  systemd units now live in `lib/restore-policy.sh`, shared by apply rollback
+  and standalone restore. A newly managed setting can no longer be accepted
+  by one restore path and rejected by the other because of a stale copy.
+- CI, formatting and tests now include the shared restore policy file.
+
+## 2.4.7
+
+### Fixed
+- `--check --performance bbr` now distinguishes a BBR module that exists on
+  disk but is not loaded from a kernel where the module is unavailable.
+  Checks remain read-only; they do not invoke `modprobe` or change runtime
+  state.
+- Added a fixture test for the installed-but-unloaded module case.
+
+## 2.4.6
+
+### Fixed
+- Rollback helpers no longer call `exit` on malformed NetworkManager, sysctl
+  or systemd snapshots. They warn, return failure, and let rollback continue
+  restoring independent state.
+- `rollback_changes` now returns a failure status when any restoration step
+  is incomplete; it previously printed warnings but always returned success.
+- Added a regression test proving that a corrupt identity snapshot does not
+  prevent sysctl and systemd restoration from running.
+
+## 2.4.5
+
+### Fixed
+- `moriarty-restore.sh` now replays manifest entries in reverse order,
+  matching apply rollback and preserving last-created-first-removed ordering
+  if managed paths gain dependencies in the future. The current allowlist
+  contains files only, so this is a forward-compatibility safeguard.
+
+## 2.4.4
+
+### Fixed
+- `moriarty-restore.sh` discovers and validates backups under
+  `$MORIARTY_ROOT/root` when running against an isolated root.
+- The restore integration test now keeps its backup inside the fixture root
+  and exercises automatic backup discovery.
+
 ## 2.4.3
 
 ### Fixed
