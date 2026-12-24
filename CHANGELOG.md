@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.3.5
+
+### Fixed
+- `--skip-network` no longer leaves NetworkManager free to overwrite
+  `/etc/resolv.conf` while Moriarty switches it to dnscrypt. The flag now means
+  "do not touch NetworkManager": with DNS active, Moriarty requires
+  `main.dns=none` to be effective in `NetworkManager --print-config` and aborts
+  before changing the resolver otherwise.
+- Added `--skip-identity` to preserve MAC/DHCP/IPv6 identity while still
+  applying DNS policy. Contradictory flag combinations are rejected before any
+  change.
+- The effective `main.dns` value is parsed from the merged NetworkManager
+  configuration (not just from the presence of `90-dns-none.conf`), so a later
+  file overriding `dns=default` is detected and reported as a mismatch.
+
 ## 2.3.4
 
 ### Fixed

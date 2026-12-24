@@ -59,6 +59,86 @@ pass 'dry-run exits 0'
 assert_exit 1 "$PROG_DIR/moriarty.sh" --bogus-option
 pass 'unknown option exits 1'
 
+# Contradictory component flags are rejected before any change.
+assert_exit 1 "$PROG_DIR/moriarty.sh" --skip-network --force-profile-dns
+pass 'skip-network rejects force-profile-dns'
+assert_exit 1 "$PROG_DIR/moriarty.sh" --skip-network --force-profile-identity
+pass 'skip-network rejects force-profile-identity'
+assert_exit 1 "$PROG_DIR/moriarty.sh" --skip-identity --force-profile-identity
+pass 'skip-identity rejects force-profile-identity'
+assert_exit 1 "$PROG_DIR/moriarty.sh" --skip-dns --force-profile-dns
+pass 'skip-dns rejects force-profile-dns'
+
+# dry-run must reflect identity/network semantics.
+"$PROG_DIR/moriarty.sh" --dry-run --yes --no-color --skip-identity \
+  >"$WORK_DIR/dry-skip-identity.out" 2>&1 || true
+if grep -q 'identity skipped by --skip-identity' "$WORK_DIR/dry-skip-identity.out"; then
+  pass 'dry-run reports --skip-identity'
+else
+  fail 'dry-run reports --skip-identity'
+fi
+"$PROG_DIR/moriarty.sh" --dry-run --yes --no-color --skip-network \
+  >"$WORK_DIR/dry-skip-network.out" 2>&1 || true
+if grep -q 'DNS needs effective dns=none' "$WORK_DIR/dry-skip-network.out"; then
+  pass 'dry-run documents --skip-network DNS requirement'
+else
+  fail 'dry-run documents --skip-network DNS requirement'
+fi
+
+# Effective NetworkManager dns parsing and fail-closed gate.
+mock_nm="$WORK_DIR/mock-nm"
+mkdir -p "$mock_nm"
+cat >"$mock_nm/NetworkManager" <<'MOCK'
+#!/usr/bin/env bash
+printf '[main]\n'
+printf '%s\n' "${FAKE_NM_DNS:-dns=default}"
+if [[ -n ${FAKE_NM_LATE_DNS:-} ]]; then
+  printf '\n[main]\n'
+  printf '%s\n' "$FAKE_NM_LATE_DNS"
+fi
+MOCK
+chmod +x "$mock_nm/NetworkManager"
+
+if [[ "$(FAKE_NM_DNS='dns=none' PATH="$mock_nm:$PATH" bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  nm_effective_dns
+' _ "$PROG_DIR")" == 'none' ]]; then
+  pass 'effective dns=none is parsed from NetworkManager --print-config'
+else
+  fail 'effective dns=none is parsed from NetworkManager --print-config'
+fi
+
+if [[ "$(FAKE_NM_DNS='dns=none' FAKE_NM_LATE_DNS='dns=default' PATH="$mock_nm:$PATH" bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  nm_effective_dns
+' _ "$PROG_DIR")" == 'default' ]]; then
+  pass 'later main.dns in merged configuration wins'
+else
+  fail 'later main.dns in merged configuration wins'
+fi
+
+if FAKE_NM_DNS='dns=default' PATH="$mock_nm:$PATH" bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  require_effective_dns_none
+' _ "$PROG_DIR" >/dev/null 2>&1; then
+  fail 'skip-network gate rejects effective dns=default'
+else
+  pass 'skip-network gate rejects effective dns=default'
+fi
+
+if FAKE_NM_DNS='dns=none' PATH="$mock_nm:$PATH" bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  require_effective_dns_none
+' _ "$PROG_DIR" >/dev/null 2>&1; then
+  pass 'skip-network gate accepts effective dns=none'
+else
+  fail 'skip-network gate accepts effective dns=none'
+fi
+
 # dry-run must reflect component skips instead of advertising disabled phases.
 "$PROG_DIR/moriarty.sh" --dry-run --yes --no-color --skip-dns \
   >"$WORK_DIR/dry-skip-dns.out" 2>&1 || true
