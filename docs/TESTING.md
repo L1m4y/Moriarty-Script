@@ -14,7 +14,12 @@ foreign `resolv.conf`, effective `dns=default`, residual IPv4/IPv6 profile DNS,
 sysctl mismatches, unblocked modules, Avahi/UFW misconfiguration, performance
 profile mismatches, missing files and skipped components are all exercised.
 When run as root it also creates synthetic v2 backups to check manifest
-checksums, ownership, permissions, path allow-listing, and symlink rejection.
+checksums, ownership, permissions, path allow-listing, and symlink rejection,
+plus strict v2 field validation (bad `created` checksum, empty/extra columns,
+invalid or altered symlink payloads — all rejected before any write) and a real
+restore against an isolated `MORIARTY_ROOT` with mocked service tools
+(regular files, symlinks, `created` removal, NetworkManager/sysctl/systemd
+replay, no temp files left).
 It asserts structural invariants too: apply and restore share the same lock
 file, `CHANGES_STARTED` is set before `ensure_bbr_module`, resolver metadata
 verification fails closed, and `--dry-run` reports component skips. It uses a
@@ -28,10 +33,9 @@ an `archlinux:latest` container.
 
 - The container has no systemd, no NetworkManager, no avahi, and no kernel
   module tree. Everything behind `DRY_RUN=0` in the apply path (writing sysctl,
-  restarting units, reloading NetworkManager, starting dnscrypt, restoring
-  files) is never exercised.
-- Restore tests are always `--dry-run`. No test copies files back or takes the
-  restore lock.
+  restarting units, reloading NetworkManager, starting dnscrypt) is never
+  exercised. Restore is exercised for real only against an isolated
+  `MORIARTY_ROOT` with mocked tools; it never touches a host `/etc`.
 - `--profile strict`, `--force-profile-*` and `--no-rollback` are not exercised
   end-to-end; `--skip-*` is covered through `--dry-run` output and `--check`
   fixtures, not by a real apply. The cloud VM/reboot/real-NetworkManager
