@@ -10,7 +10,7 @@ IFS=$'\n\t'
 export LC_ALL=C
 
 PROG=${0##*/}
-VERSION='2.4.1'
+VERSION='2.4.2'
 
 PROFILE='balanced'
 PERFORMANCE='none'
@@ -388,6 +388,34 @@ EOF
   printf '\nnet.ipv4.tcp_congestion_control = bbr\n' >>"$output"
 }
 
+# kernel.printk field 1 is console_loglevel. Boot options such as loglevel=0
+# (common on CachyOS) or Plymouth can lower it after sysctl runs; a lower
+# value only prints less to the console, so accept field1 <= expected when
+# fields 2-4 match exactly. Everything else requires an exact match.
+expected_matches() {
+  local key=$1 expected=$2 actual=$3
+  if [[ "$key" == 'kernel.printk' ]]; then
+    # IFS lacks spaces in this script, so split with awk instead of read.
+    local e1 e2 e3 e4 a1 a2 a3 a4 ne na
+    ne=$(normalize_ws "$expected")
+    na=$(normalize_ws "$actual")
+    e1=$(printf '%s' "$ne" | awk '{print $1}')
+    e2=$(printf '%s' "$ne" | awk '{print $2}')
+    e3=$(printf '%s' "$ne" | awk '{print $3}')
+    e4=$(printf '%s' "$ne" | awk '{print $4}')
+    a1=$(printf '%s' "$na" | awk '{print $1}')
+    a2=$(printf '%s' "$na" | awk '{print $2}')
+    a3=$(printf '%s' "$na" | awk '{print $3}')
+    a4=$(printf '%s' "$na" | awk '{print $4}')
+    [[ -n ${a1:-} && -n ${a2:-} && -n ${a3:-} && -n ${a4:-} ]] || return 1
+    [[ "$a2" == "$e2" && "$a3" == "$e3" && "$a4" == "$e4" ]] || return 1
+    [[ "$a1" =~ ^[0-9]+$ && "$e1" =~ ^[0-9]+$ ]] || return 1
+    ((10#$a1 <= 10#$e1))
+    return
+  fi
+  [[ "$(normalize_ws "$actual")" == "$(normalize_ws "$expected")" ]]
+}
+
 is_mandatory_sysctl() {
   case "$1" in
     kernel.kptr_restrict | kernel.dmesg_restrict | kernel.printk | kernel.sysrq | \
@@ -438,7 +466,6 @@ capture_sysctl_state() {
 apply_sysctl_profile() {
   local candidate=$1 destination=$2 label=$3
   local line key expected current actual temporary
-  local normalized_expected normalized_actual
   temporary=$(mktemp "$BACKUP_DIR/sysctl-filtered.XXXXXX")
   register_temp "$temporary"
   report_section "$label"
@@ -457,18 +484,15 @@ apply_sysctl_profile() {
       fi
       continue
     fi
-    normalized_expected=$(normalize_ws "$expected")
-    normalized_actual=$(normalize_ws "$current")
-    if [[ "$normalized_actual" == "$normalized_expected" ]]; then
+    if expected_matches "$key" "$expected" "$current"; then
       report_line 'applied' "$key = $expected (already set)"
       printf '%s = %s\n' "$key" "$expected" >>"$temporary"
       continue
     fi
     if sysctl -w "$key=$expected" >/dev/null 2>&1; then
       actual=$(sysctl -n "$key" 2>/dev/null || true)
-      normalized_actual=$(normalize_ws "$actual")
       printf '%s = %s\n' "$key" "$expected" >>"$temporary"
-      if [[ "$normalized_actual" != "$normalized_expected" ]]; then
+      if ! expected_matches "$key" "$expected" "$actual"; then
         # The post-load verification counts the mismatch after sysctl --system.
         report_line 'mismatch' "$key expected '$expected', kernel reports '$actual'"
       fi
@@ -582,7 +606,7 @@ load_and_verify_sysctl() {
         fi
         continue
       fi
-      if [[ "$(normalize_ws "$actual")" != "$(normalize_ws "$expected")" ]]; then
+      if ! expected_matches "$key" "$expected" "$actual"; then
         if [[ "$key" == 'kernel.unprivileged_bpf_disabled' && "$expected" == '2' && "$actual" == '1' ]]; then
           report_line 'pending-reboot' "$key stays 1 until reboot; 2 applies on the next boot"
           SYSCTL_PENDING_REBOOT=$((SYSCTL_PENDING_REBOOT + 1))
@@ -623,7 +647,7 @@ check_sysctl_candidate() {
       fi
       continue
     fi
-    if [[ "$(normalize_ws "$actual")" == "$(normalize_ws "$expected")" ]]; then
+    if expected_matches "$key" "$expected" "$actual"; then
       report_line 'applied' "$key = $expected"
       SYSCTL_APPLIED=$((SYSCTL_APPLIED + 1))
     else

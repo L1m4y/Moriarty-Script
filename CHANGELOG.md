@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.4.2
+
+### Fixed
+- `kernel.printk` verification accepts a lower console_loglevel (field 1)
+  when fields 2-4 match. Boot options such as `loglevel=0` (CachyOS) or
+  Plymouth lower it after sysctl runs; that only prints less to the console,
+  so `--check` no longer reports a mandatory mismatch for it. Higher field 1
+  or any drift in fields 2-4 still fails.
+
 ## 2.4.1
 
 ### Fixed
