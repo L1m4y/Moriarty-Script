@@ -10,9 +10,58 @@ IFS=$'\n\t'
 export LC_ALL=C
 
 PROG=${0##*/}
-SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-# shellcheck source=lib/restore-policy.sh
-source "$SCRIPT_DIR/lib/restore-policy.sh"
+restore_sysctl_key_allowed() {
+  case "${1:-}" in
+    kernel.kptr_restrict | kernel.dmesg_restrict | kernel.printk | kernel.sysrq | \
+      kernel.yama.ptrace_scope | kernel.unprivileged_bpf_disabled | \
+      kernel.io_uring_disabled | kernel.kexec_load_disabled | \
+      kernel.perf_event_paranoid | kernel.oops_limit | kernel.panic | \
+      vm.mmap_rnd_bits | vm.mmap_rnd_compat_bits | vm.unprivileged_userfaultfd | \
+      net.core.bpf_jit_harden | net.core.default_qdisc | \
+      dev.tty.ldisc_autoload | dev.tty.legacy_tiocsti | \
+      fs.protected_fifos | fs.protected_regular | fs.protected_symlinks | \
+      fs.protected_hardlinks | fs.suid_dumpable | \
+      net.ipv4.conf.all.accept_redirects | net.ipv4.conf.default.accept_redirects | \
+      net.ipv4.conf.all.secure_redirects | net.ipv4.conf.default.secure_redirects | \
+      net.ipv4.conf.all.send_redirects | net.ipv4.conf.default.send_redirects | \
+      net.ipv4.conf.all.accept_source_route | net.ipv4.conf.default.accept_source_route | \
+      net.ipv4.conf.all.log_martians | net.ipv4.conf.default.log_martians | \
+      net.ipv4.conf.all.rp_filter | net.ipv4.conf.default.rp_filter | \
+      net.ipv4.conf.all.arp_filter | net.ipv4.conf.default.arp_filter | \
+      net.ipv4.conf.all.arp_ignore | net.ipv4.conf.all.arp_announce | \
+      net.ipv4.tcp_syncookies | net.ipv4.tcp_rfc1337 | net.ipv4.tcp_synack_retries | \
+      net.ipv4.tcp_max_syn_backlog | net.ipv4.tcp_slow_start_after_idle | \
+      net.ipv4.tcp_congestion_control | net.ipv6.conf.all.accept_redirects | \
+      net.ipv6.conf.default.accept_redirects | net.ipv6.conf.all.accept_source_route | \
+      net.ipv6.conf.default.accept_source_route | \
+      net.ipv6.conf.all.use_tempaddr | net.ipv6.conf.default.use_tempaddr)
+      return 0
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+restore_networkmanager_identity_field_allowed() {
+  case "${1:-}" in
+    connection.stable-id | ethernet.cloned-mac-address | wifi.cloned-mac-address | \
+      ipv4.dhcp-client-id | ipv4.dhcp-send-hostname | ipv6.dhcp-send-hostname | \
+      ipv6.dhcp-duid | ipv6.addr-gen-mode | ipv6.ip6-privacy)
+      return 0
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+restore_systemd_unit_allowed() {
+  case "${1:-}" in
+    dnscrypt-proxy.service | dnscrypt-proxy.socket | NetworkManager.service | \
+      systemd-resolved.service | avahi-daemon.service)
+      return 0
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 VERSION='2.4.10'
 
 PROFILE='balanced'
