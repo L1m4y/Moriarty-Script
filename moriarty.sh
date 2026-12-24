@@ -10,10 +10,63 @@ IFS=$'\n\t'
 export LC_ALL=C
 
 PROG=${0##*/}
-VERSION='2.4.3'
+restore_sysctl_key_allowed() {
+  case "${1:-}" in
+    kernel.kptr_restrict | kernel.dmesg_restrict | kernel.printk | kernel.sysrq | \
+      kernel.yama.ptrace_scope | kernel.unprivileged_bpf_disabled | \
+      kernel.io_uring_disabled | kernel.kexec_load_disabled | \
+      kernel.perf_event_paranoid | kernel.oops_limit | kernel.panic | \
+      vm.mmap_rnd_bits | vm.mmap_rnd_compat_bits | vm.unprivileged_userfaultfd | \
+      net.core.bpf_jit_harden | net.core.default_qdisc | \
+      dev.tty.ldisc_autoload | dev.tty.legacy_tiocsti | \
+      fs.protected_fifos | fs.protected_regular | fs.protected_symlinks | \
+      fs.protected_hardlinks | fs.suid_dumpable | \
+      net.ipv4.conf.all.accept_redirects | net.ipv4.conf.default.accept_redirects | \
+      net.ipv4.conf.all.secure_redirects | net.ipv4.conf.default.secure_redirects | \
+      net.ipv4.conf.all.send_redirects | net.ipv4.conf.default.send_redirects | \
+      net.ipv4.conf.all.accept_source_route | net.ipv4.conf.default.accept_source_route | \
+      net.ipv4.conf.all.log_martians | net.ipv4.conf.default.log_martians | \
+      net.ipv4.conf.all.rp_filter | net.ipv4.conf.default.rp_filter | \
+      net.ipv4.conf.all.arp_filter | net.ipv4.conf.default.arp_filter | \
+      net.ipv4.conf.all.arp_ignore | net.ipv4.conf.all.arp_announce | \
+      net.ipv4.tcp_syncookies | net.ipv4.tcp_rfc1337 | net.ipv4.tcp_synack_retries | \
+      net.ipv4.tcp_max_syn_backlog | net.ipv4.tcp_slow_start_after_idle | \
+      net.ipv4.tcp_congestion_control | net.ipv6.conf.all.accept_redirects | \
+      net.ipv6.conf.default.accept_redirects | net.ipv6.conf.all.accept_source_route | \
+      net.ipv6.conf.default.accept_source_route | \
+      net.ipv6.conf.all.use_tempaddr | net.ipv6.conf.default.use_tempaddr)
+      return 0
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+restore_networkmanager_identity_field_allowed() {
+  case "${1:-}" in
+    connection.stable-id | ethernet.cloned-mac-address | wifi.cloned-mac-address | \
+      ipv4.dhcp-client-id | ipv4.dhcp-send-hostname | ipv6.dhcp-send-hostname | \
+      ipv6.dhcp-duid | ipv6.addr-gen-mode | ipv6.ip6-privacy)
+      return 0
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+restore_systemd_unit_allowed() {
+  case "${1:-}" in
+    dnscrypt-proxy.service | dnscrypt-proxy.socket | NetworkManager.service | \
+      systemd-resolved.service | avahi-daemon.service)
+      return 0
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+VERSION='2.4.10'
 
 PROFILE='balanced'
 PERFORMANCE='none'
+PERFORMANCE_NOTE=''
 DRY_RUN=0
 CHECK_ONLY=0
 CHECK_RESOLVERS=0
@@ -364,12 +417,29 @@ tcp_bbr
 EOF
 }
 
+bbr_module_installed() {
+  local filename
+  command -v modinfo >/dev/null 2>&1 || return 1
+  filename=$(modinfo -F filename tcp_bbr 2>/dev/null) || return 1
+  [[ -n "$filename" && "$filename" != '(builtin)' ]]
+}
+
 build_performance_candidate() {
   local output=$1
+  PERFORMANCE_NOTE=''
   : >"$output"
   [[ "$PERFORMANCE" != 'none' ]] || return 0
   if ! sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null | grep -qw bbr; then
-    warn 'BBR is unavailable (tcp_bbr could not be loaded); no performance settings will be applied.'
+    if bbr_module_installed; then
+      if ((CHECK_ONLY)); then
+        PERFORMANCE_NOTE='tcp_bbr is installed but not loaded; --check is read-only and will not load kernel modules'
+      else
+        PERFORMANCE_NOTE='tcp_bbr is installed but could not be loaded; performance settings will be skipped'
+      fi
+    else
+      PERFORMANCE_NOTE='BBR is not available in the running kernel; no performance settings will be applied'
+    fi
+    ((CHECK_ONLY)) || warn "$PERFORMANCE_NOTE"
     return 0
   fi
   if [[ "$PERFORMANCE" == 'balanced' ]]; then
@@ -937,54 +1007,85 @@ modify_networkmanager_profiles() {
 
 restore_networkmanager_profiles() {
   local file="$BACKUP_DIR/networkmanager-profiles.tsv"
-  local uuid dns4_b64 ignore4_b64 dns6_b64 ignore6_b64 method4_b64 method6_b64 eap_b64
-  local dns4 ignore4 dns6 ignore6
+  local uuid dns4_b64 ignore4_b64 dns6_b64 ignore6_b64
+  local dns4 ignore4 dns6 ignore6 status=0
   [[ -f "$file" ]] || {
     warn 'No saved NetworkManager profile state; skipping profile restore.'
     return 0
   }
   command -v nmcli >/dev/null 2>&1 || {
     warn 'nmcli is unavailable; cannot restore per-profile DNS values.'
-    return 0
+    return 1
   }
-  while IFS='|' read -r uuid dns4_b64 ignore4_b64 dns6_b64 ignore6_b64 \
-    method4_b64 method6_b64 eap_b64; do
+  while IFS='|' read -r uuid dns4_b64 ignore4_b64 dns6_b64 ignore6_b64 _ _ _; do
     [[ -n "$uuid" ]] || continue
-    [[ "$uuid" =~ ^[0-9a-fA-F-]{36}$ ]] ||
-      die "invalid UUID in profile backup: $uuid"
-    dns4=$(unb64 "$dns4_b64") || die "invalid base64 DNS4 value for $uuid"
-    ignore4=$(unb64 "$ignore4_b64") || die "invalid base64 IPv4 policy for $uuid"
-    dns6=$(unb64 "$dns6_b64") || die "invalid base64 DNS6 value for $uuid"
-    ignore6=$(unb64 "$ignore6_b64") || die "invalid base64 IPv6 policy for $uuid"
-    run nmcli connection modify "$uuid" \
+    if [[ ! "$uuid" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+      warn "invalid UUID in profile backup: $uuid"
+      status=1
+      continue
+    fi
+    if ! dns4=$(unb64 "$dns4_b64"); then
+      warn "invalid base64 DNS4 value for $uuid"
+      status=1
+      continue
+    fi
+    if ! ignore4=$(unb64 "$ignore4_b64"); then
+      warn "invalid base64 IPv4 policy for $uuid"
+      status=1
+      continue
+    fi
+    if ! dns6=$(unb64 "$dns6_b64"); then
+      warn "invalid base64 DNS6 value for $uuid"
+      status=1
+      continue
+    fi
+    if ! ignore6=$(unb64 "$ignore6_b64"); then
+      warn "invalid base64 IPv6 policy for $uuid"
+      status=1
+      continue
+    fi
+    if ! run nmcli connection modify "$uuid" \
       ipv4.dns "$dns4" ipv4.ignore-auto-dns "$ignore4" \
-      ipv6.dns "$dns6" ipv6.ignore-auto-dns "$ignore6" ||
+      ipv6.dns "$dns6" ipv6.ignore-auto-dns "$ignore6"; then
       warn "could not restore NetworkManager profile $uuid"
+      status=1
+    fi
   done <"$file"
+  return "$status"
 }
 
 restore_networkmanager_identity() {
   local file="$BACKUP_DIR/networkmanager-identity.tsv"
-  local uuid field value_b64 value
+  local uuid field value_b64 value status=0
   [[ -f "$file" ]] || return 0
   command -v nmcli >/dev/null 2>&1 || {
     warn 'nmcli is unavailable; cannot restore per-profile identity values.'
-    return 0
+    return 1
   }
   while IFS='|' read -r uuid field value_b64; do
     [[ -n "$uuid" ]] || continue
-    [[ "$uuid" =~ ^[0-9a-fA-F-]{36}$ ]] ||
-      die "invalid UUID in identity backup: $uuid"
-    case "$field" in
-      connection.stable-id | ethernet.cloned-mac-address | wifi.cloned-mac-address | \
-        ipv4.dhcp-client-id | ipv4.dhcp-send-hostname | ipv6.dhcp-send-hostname | \
-        ipv6.dhcp-duid | ipv6.addr-gen-mode | ipv6.ip6-privacy) ;;
-      *) die "unexpected NetworkManager field in identity backup: $field" ;;
-    esac
-    value=$(unb64 "$value_b64") || die "invalid base64 identity value for $uuid/$field"
-    run nmcli connection modify "$uuid" "$field" "$value" ||
+    if [[ ! "$uuid" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+      warn "invalid UUID in identity backup: $uuid"
+      status=1
+      continue
+    fi
+    if ! restore_networkmanager_identity_field_allowed "$field"; then
+      warn "unexpected NetworkManager field in identity backup: $field"
+      status=1
+      continue
+    fi
+
+    if ! value=$(unb64 "$value_b64"); then
+      warn "invalid base64 identity value for $uuid/$field"
+      status=1
+      continue
+    fi
+    if ! run nmcli connection modify "$uuid" "$field" "$value"; then
       warn "could not restore $field on profile $uuid"
+      status=1
+    fi
   done <"$file"
+  return "$status"
 }
 
 verify_networkmanager() {
@@ -1498,92 +1599,115 @@ capture_service_state() {
 
 restore_sysctl_runtime() {
   local file="$BACKUP_DIR/sysctl-runtime.tsv"
-  local key encoded value
+  local key encoded value status=0
   [[ -f "$file" ]] || {
     warn 'No sysctl runtime snapshot; persistent files were restored only.'
     return 0
   }
   command -v sysctl >/dev/null 2>&1 || {
     warn 'sysctl is unavailable; runtime values were not restored.'
-    return 0
+    return 1
   }
   while IFS=$'\t' read -r key encoded; do
     [[ -n "$key" ]] || continue
-    case "$key" in
-      kernel.kptr_restrict | kernel.dmesg_restrict | kernel.printk | kernel.sysrq | \
-        kernel.yama.ptrace_scope | kernel.unprivileged_bpf_disabled | \
-        kernel.io_uring_disabled | kernel.kexec_load_disabled | \
-        kernel.perf_event_paranoid | kernel.oops_limit | kernel.panic | \
-        vm.mmap_rnd_bits | vm.mmap_rnd_compat_bits | vm.unprivileged_userfaultfd | \
-        net.core.bpf_jit_harden | net.core.default_qdisc | \
-        dev.tty.ldisc_autoload | dev.tty.legacy_tiocsti | \
-        fs.protected_fifos | fs.protected_regular | fs.protected_symlinks | \
-        fs.protected_hardlinks | fs.suid_dumpable | \
-        net.ipv4.conf.all.accept_redirects | net.ipv4.conf.default.accept_redirects | \
-        net.ipv4.conf.all.secure_redirects | net.ipv4.conf.default.secure_redirects | \
-        net.ipv4.conf.all.send_redirects | net.ipv4.conf.default.send_redirects | \
-        net.ipv4.conf.all.accept_source_route | net.ipv4.conf.default.accept_source_route | \
-        net.ipv4.conf.all.log_martians | net.ipv4.conf.default.log_martians | \
-        net.ipv4.conf.all.rp_filter | net.ipv4.conf.default.rp_filter | \
-        net.ipv4.conf.all.arp_filter | net.ipv4.conf.default.arp_filter | \
-        net.ipv4.conf.all.arp_ignore | net.ipv4.conf.all.arp_announce | \
-        net.ipv4.tcp_syncookies | net.ipv4.tcp_rfc1337 | net.ipv4.tcp_synack_retries | \
-        net.ipv4.tcp_max_syn_backlog | net.ipv4.tcp_slow_start_after_idle | \
-        net.ipv4.tcp_congestion_control | net.ipv6.conf.all.accept_redirects | \
-        net.ipv6.conf.default.accept_redirects | net.ipv6.conf.all.accept_source_route | \
-        net.ipv6.conf.default.accept_source_route | \
-        net.ipv6.conf.all.use_tempaddr | net.ipv6.conf.default.use_tempaddr) ;;
-      *) die "unexpected sysctl key in backup: $key" ;;
-    esac
-    value=$(unb64 "$encoded") || die "invalid sysctl snapshot for $key"
-    run sysctl -w "$key=$value" ||
+    if ! restore_sysctl_key_allowed "$key"; then
+      warn "unexpected sysctl key in backup: $key"
+      status=1
+      continue
+    fi
+
+    if ! value=$(unb64 "$encoded"); then
+      warn "invalid sysctl snapshot for $key"
+      status=1
+      continue
+    fi
+    if ! run sysctl -w "$key=$value"; then
       warn "could not restore runtime sysctl $key (a reboot may be required)"
+      status=1
+    fi
   done <"$file"
+  return "$status"
 }
 
 restore_systemd_states() {
   local file="$BACKUP_DIR/systemd-units.tsv"
-  local unit enabled active
+  local unit enabled active status=0
   [[ -f "$file" ]] || {
     warn 'No systemd service-state snapshot; service states cannot be restored exactly.'
     return 0
   }
   command -v systemctl >/dev/null 2>&1 || {
     warn 'systemctl is unavailable; skipping unit-state restoration.'
-    return 0
+    return 1
   }
   while IFS=$'\t' read -r unit enabled active; do
     [[ -n "$unit" ]] || continue
-    case "$unit" in
-      dnscrypt-proxy.service | dnscrypt-proxy.socket | NetworkManager.service | \
-        systemd-resolved.service | avahi-daemon.service) ;;
-      *) die "unexpected systemd unit in backup: $unit" ;;
-    esac
+    if ! restore_systemd_unit_allowed "$unit"; then
+      warn "unexpected systemd unit in backup: $unit"
+      status=1
+      continue
+    fi
+
     case "$enabled" in
-      enabled) run systemctl enable "$unit" || warn "could not enable $unit" ;;
-      enabled-runtime) run systemctl enable --runtime "$unit" || warn "could not runtime-enable $unit" ;;
-      disabled) run systemctl disable "$unit" || warn "could not disable $unit" ;;
-      disabled-runtime) run systemctl disable --runtime "$unit" || warn "could not runtime-disable $unit" ;;
-      masked) run systemctl mask "$unit" || warn "could not mask $unit" ;;
-      masked-runtime) run systemctl mask --runtime "$unit" || warn "could not runtime-mask $unit" ;;
-      not-found) run systemctl disable "$unit" || true ;;
+      enabled) run systemctl enable "$unit" || {
+        warn "could not enable $unit"
+        status=1
+      } ;;
+      enabled-runtime) run systemctl enable --runtime "$unit" || {
+        warn "could not runtime-enable $unit"
+        status=1
+      } ;;
+      disabled) run systemctl disable "$unit" || {
+        warn "could not disable $unit"
+        status=1
+      } ;;
+      disabled-runtime) run systemctl disable --runtime "$unit" || {
+        warn "could not runtime-disable $unit"
+        status=1
+      } ;;
+      masked) run systemctl mask "$unit" || {
+        warn "could not mask $unit"
+        status=1
+      } ;;
+      masked-runtime) run systemctl mask --runtime "$unit" || {
+        warn "could not runtime-mask $unit"
+        status=1
+      } ;;
+      not-found) run systemctl disable "$unit" || {
+        warn "could not disable missing $unit"
+        status=1
+      } ;;
       static | indirect | generated | transient | alias | linked | linked-runtime | '') ;;
-      *) warn "unrecognized enable state '$enabled' for $unit; leaving it unchanged" ;;
+      *)
+        warn "unrecognized enable state '$enabled' for $unit; leaving it unchanged"
+        status=1
+        ;;
     esac
   done <"$file"
 
   while IFS=$'\t' read -r unit enabled active; do
     [[ -n "$unit" ]] || continue
+    restore_systemd_unit_allowed "$unit" || continue
     case "$active" in
-      active) run systemctl start "$unit" || warn "could not start $unit" ;;
-      inactive | failed | unknown | not-found | '') run systemctl stop "$unit" || true ;;
-      *) warn "unrecognized active state '$active' for $unit; leaving it unchanged" ;;
+      active) run systemctl start "$unit" || {
+        warn "could not start $unit"
+        status=1
+      } ;;
+      inactive | failed | unknown | not-found | '') run systemctl stop "$unit" || {
+        warn "could not stop $unit"
+        status=1
+      } ;;
+      *)
+        warn "unrecognized active state '$active' for $unit; leaving it unchanged"
+        status=1
+        ;;
     esac
   done <"$file"
+  return "$status"
 }
 
 rollback_changes() {
-  local status=1
+  local rollback_ok=1
   ((CHANGES_STARTED)) || return 0
   CHANGES_STARTED=0
   warn 'A phase failed; rolling back configuration changes from this run.'
@@ -1595,22 +1719,37 @@ rollback_changes() {
       esac
       if ! restore_one_path "$path"; then
         warn "could not roll back $path"
-        status=0
+        rollback_ok=0
       fi
     done < <(tac -- "$MANIFEST")
   fi
-  restore_networkmanager_profiles || status=0
-  restore_networkmanager_identity || status=0
-  systemctl daemon-reload >/dev/null 2>&1 || true
-  if command -v sysctl >/dev/null 2>&1; then
-    sysctl --system >/dev/null 2>&1 || true
+  restore_networkmanager_profiles || rollback_ok=0
+  restore_networkmanager_identity || rollback_ok=0
+  if ! systemctl daemon-reload >/dev/null 2>&1; then
+    warn 'systemd daemon-reload failed during rollback'
+    rollback_ok=0
   fi
-  restore_sysctl_runtime || status=0
-  systemctl try-restart NetworkManager.service >/dev/null 2>&1 || true
-  systemctl try-restart systemd-resolved.service >/dev/null 2>&1 || true
-  restore_systemd_states || status=0
-  ((status == 1)) && ok 'Rollback completed; installed packages remain installed.'
-  return 0
+  if command -v sysctl >/dev/null 2>&1; then
+    sysctl --system >/dev/null 2>&1 || warn 'sysctl --system reported an error during rollback'
+  fi
+  restore_sysctl_runtime || rollback_ok=0
+  systemctl try-restart NetworkManager.service >/dev/null 2>&1 ||
+    {
+      warn 'NetworkManager restart failed during rollback'
+      rollback_ok=0
+    }
+  systemctl try-restart systemd-resolved.service >/dev/null 2>&1 ||
+    {
+      warn 'systemd-resolved restart failed during rollback'
+      rollback_ok=0
+    }
+  restore_systemd_states || rollback_ok=0
+
+  if ((rollback_ok)); then
+    ok 'Rollback completed; installed packages remain installed.'
+    return 0
+  fi
+  return 1
 }
 
 on_exit() {
@@ -1748,7 +1887,11 @@ run_check() {
     if [[ -s "$performance" ]]; then
       check_sysctl_candidate "$performance" "performance ($PERFORMANCE)"
     else
-      record_status 'warning' "performance profile $PERFORMANCE requested but no settings are applicable on this kernel"
+      if [[ -n "$PERFORMANCE_NOTE" ]]; then
+        record_status 'warning' "$PERFORMANCE_NOTE"
+      else
+        record_status 'warning' "performance profile $PERFORMANCE requested but no settings are applicable on this kernel"
+      fi
     fi
   fi
 
