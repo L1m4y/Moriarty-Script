@@ -110,7 +110,8 @@ sudo ./moriarty-restore.sh /root/moriarty-backup.<timestamp>
 | `--force-profile-identity` | Set stable identity per profile, not only as defaults |
 | `--no-rollback` | Keep partial changes if a phase fails |
 | `-n`, `--dry-run` | Show phases, files to write, connectivity needs and pending-reboot items without changing the system (not a value-by-value diff) |
-| `--check` | Audit the current state without changing anything |
+| `--check` | Audit the current state without changing anything; exits non-zero on any error |
+| `--check-resolvers` | Only re-verify pinned resolver metadata (for timers); exits non-zero on failure |
 | `-y`, `--yes` | Do not ask for confirmation |
 | `--no-color` | Disable colored output |
 | `-h`, `--help` | Show help and exit |
