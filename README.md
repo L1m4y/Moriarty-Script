@@ -87,6 +87,12 @@ sudo ./moriarty-restore.sh /root/moriarty-backup.<timestamp>
 
 - Arch Linux or a compatible derivative (`pacman`, `systemd`, `NetworkManager`)
 - Root privileges (`sudo`)
+- Keep `lib/restore-policy.sh` alongside both scripts; both restore paths use
+  its shared allowlists.
+
+`MORIARTY_ROOT` is a test-only filesystem prefix. It confines backup discovery
+and file targets, but does not virtualize the host kernel, NetworkManager or
+systemd. Tests using it must mock `sysctl`, `nmcli` and `systemctl`.
 - `dig` comes from the `bind` package, installed by phase 1 if missing
 
 ### Script options
