@@ -56,11 +56,23 @@ drop-in exists for programs and services that use `resolve` in `nsswitch.conf`.
 Use component flags when required by the deployment:
 
 - `--skip-modules`: leaves the modprobe policy untouched.
-- `--skip-network`: leaves NetworkManager identity and profile settings untouched.
+- `--skip-network`: leaves NetworkManager completely untouched. If DNS is
+  active, Moriarty requires `main.dns=none` to be effective in
+  `NetworkManager --print-config` and stops before changing `/etc/resolv.conf`
+  when it is not. Use `--skip-identity` instead if you only want to preserve
+  MAC/DHCP/IPv6 identity while letting Moriarty install the DNS drop-in.
+- `--skip-identity`: skips the NetworkManager identity defaults and per-profile
+  identity fields (MAC, DHCP client-id, DHCPv6 DUID, IPv6 privacy) but still
+  applies the DNS drop-in and per-profile DNS policy unless `--skip-dns` is
+  also given.
 - `--skip-dns`: does not install `dnscrypt-proxy`/`bind`, does not write the
   `90-dns-none.conf` drop-in, and does not touch per-profile DNS or
   `/etc/resolv.conf`. If a previous run installed these files, they stay in
   place and the script warns about it.
+
+Contradictory combinations (`--skip-network` with `--force-profile-dns` or
+`--force-profile-identity`, `--skip-identity` with `--force-profile-identity`,
+`--skip-dns` with `--force-profile-dns`) are rejected before any change.
 - `--skip-avahi`: leaves Avahi publishing untouched.
 - `--skip-ufw`: leaves the UFW sysctl file untouched.
 

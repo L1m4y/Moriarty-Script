@@ -10,7 +10,7 @@ IFS=$'\n\t'
 export LC_ALL=C
 
 PROG=${0##*/}
-VERSION='2.3.4'
+VERSION='2.3.5'
 
 PROFILE='balanced'
 DRY_RUN=0
@@ -20,6 +20,7 @@ USE_COLOR=1
 ROLLBACK_ON_ERROR=1
 SKIP_MODULES=0
 SKIP_NETWORK=0
+SKIP_IDENTITY=0
 SKIP_DNS=0
 SKIP_AVAHI=0
 SKIP_UFW=0
@@ -78,8 +79,13 @@ Profiles:
 
 Components (all enabled by default):
   --skip-modules       Do not write the modprobe blacklist
-  --skip-network       Do not change NetworkManager identity or profile DNS
-  --skip-dns           Do not install/configure dnscrypt-proxy or resolv.conf
+  --skip-network       Do not modify NetworkManager at all. With DNS enabled this
+                       requires dns=none to already be effective; otherwise the
+                       run stops before changing the resolver.
+  --skip-identity      Do not change NetworkManager MAC/DHCP/IPv6 identity
+                       (defaults and per-profile fields); DNS policy still applies
+  --skip-dns           Do not install/configure dnscrypt-proxy, resolv.conf or
+                       the NetworkManager DNS drop-in/profiles
   --skip-avahi         Do not change Avahi publishing
   --skip-ufw           Do not align /etc/ufw/sysctl.conf
 
@@ -615,6 +621,59 @@ nm_value() {
   printf '%s' "$value" | tr '\n' ' ' | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//'
 }
 
+# Print the effective main.dns value from the merged NetworkManager config.
+# Returns 0 with a value, 1 when main.dns is not set, 2 when --print-config fails,
+# and 3 when NetworkManager is not installed.
+nm_effective_dns() {
+  local output value
+  command -v NetworkManager >/dev/null 2>&1 || return 3
+  output=$(NetworkManager --print-config 2>/dev/null) || return 2
+  value=$(awk '
+    BEGIN { section = ""; value = "" }
+    /^[[:space:]]*\[[^]]+\][[:space:]]*$/ {
+      section = tolower($0)
+      gsub(/^[[:space:]]*\[|\][[:space:]]*$/, "", section)
+      next
+    }
+    section == "main" && $0 ~ /^[[:space:]]*dns[[:space:]]*=/ {
+      line = $0
+      sub(/^[^=]*=/, "", line)
+      sub(/[[:space:]]*(#.*)?$/, "", line)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+      value = tolower(line)
+    }
+    END {
+      if (value == "") exit 1
+      print value
+    }
+  ' <<<"$output") || return 1
+  printf '%s\n' "$value"
+}
+
+# Fail before changing the resolver when NetworkManager is allowed to manage
+# /etc/resolv.conf and Moriarty cannot guarantee dns=none is effective.
+require_effective_dns_none() {
+  local effective rc=0
+  effective=$(nm_effective_dns) || rc=$?
+  case "$rc" in
+    0)
+      if [[ "$effective" == 'none' ]]; then
+        return 0
+      fi
+      die "NetworkManager effective main.dns is '$effective', not 'none'. Use --skip-identity so Moriarty can install the DNS drop-in, configure dns=none manually, or use --skip-dns."
+      ;;
+    1)
+      die 'NetworkManager merged configuration does not set main.dns=none. Use --skip-identity so Moriarty can install the DNS drop-in, configure dns=none manually, or use --skip-dns.'
+      ;;
+    2)
+      die 'NetworkManager --print-config failed; cannot verify that dns=none is effective. Use --skip-identity, configure it manually, or use --skip-dns.'
+      ;;
+    3)
+      return 0
+      ;;
+  esac
+}
+
 capture_networkmanager_profiles() {
   local listing uuid type dns4 ignore4 dns6 ignore6 method4 method6 eap
   : >"$BACKUP_DIR/networkmanager-profiles.tsv"
@@ -699,7 +758,7 @@ modify_networkmanager_profiles() {
     method4=$(unb64 "$method4_b64" 2>/dev/null || true)
     method6=$(unb64 "$method6_b64" 2>/dev/null || true)
     eap=$(unb64 "$eap_b64" 2>/dev/null || true)
-    if [[ -n "$eap" ]]; then
+    if [[ -n "$eap" ]] && ! ((SKIP_DNS)); then
       warn "skipping 802.1X profile $uuid: clearing DNS could break authentication"
       report_line 'skipped' "802.1X profile $uuid left unchanged"
       continue
@@ -725,7 +784,7 @@ modify_networkmanager_profiles() {
       fi
     fi
     type=$(LC_ALL=C nmcli -g connection.type connection show "$uuid" 2>/dev/null || true)
-    if [[ -n "$type" ]] && ((FORCE_PROFILE_IDENTITY)); then
+    if [[ -n "$type" ]] && ((FORCE_PROFILE_IDENTITY)) && ! ((SKIP_IDENTITY)); then
       case "$type" in
         802-3-ethernet)
           nmcli connection modify "$uuid" ethernet.cloned-mac-address stable || true
@@ -803,22 +862,24 @@ verify_networkmanager() {
   local config=/etc/NetworkManager/conf.d/00-moriarty-identity.conf
   local listing uuid type dns4 method4 ignore4
   report_section 'NetworkManager'
-  if [[ -f "$config" ]]; then
-    if grep -Fq "connection.stable-id=\${CONNECTION}/\${BOOT}" "$config" &&
-      grep -Fq 'cloned-mac-address=stable' "$config"; then
-      report_line 'applied' 'per-boot stable identity defaults are present'
+  if ! ((SKIP_IDENTITY)); then
+    if [[ -f "$config" ]]; then
+      if grep -Fq "connection.stable-id=\${CONNECTION}/\${BOOT}" "$config" &&
+        grep -Fq 'cloned-mac-address=stable' "$config"; then
+        report_line 'applied' 'per-boot stable identity defaults are present'
+      else
+        record_status 'mismatch' "$config does not contain the expected identity policy"
+      fi
     else
-      record_status 'mismatch' "$config does not contain the expected identity policy"
+      record_status 'missing' "$config is missing"
     fi
-  else
-    record_status 'missing' "$config is missing"
-  fi
-  if command -v NetworkManager >/dev/null 2>&1; then
-    if NetworkManager --print-config 2>/dev/null |
-      grep -Fq "connection.stable-id=\${CONNECTION}/\${BOOT}"; then
-      report_line 'applied' 'NetworkManager merged configuration contains stable-id'
-    else
-      record_status 'mismatch' 'NetworkManager merged configuration does not show stable-id'
+    if command -v NetworkManager >/dev/null 2>&1; then
+      if NetworkManager --print-config 2>/dev/null |
+        grep -Fq "connection.stable-id=\${CONNECTION}/\${BOOT}"; then
+        report_line 'applied' 'NetworkManager merged configuration contains stable-id'
+      else
+        record_status 'mismatch' 'NetworkManager merged configuration does not show stable-id'
+      fi
     fi
   fi
   if ! ((SKIP_DNS)); then
@@ -832,13 +893,39 @@ verify_networkmanager() {
       if [[ "$method4" != 'manual' && -n "$dns4" ]]; then
         record_status 'mismatch' "profile $uuid still carries DNS '$dns4'"
       elif [[ "$ignore4" != 'yes' ]]; then
-        report_line 'pending' "profile $uuid does not set ipv4.ignore-auto-dns=yes"
+        record_status 'mismatch' "profile $uuid does not set ipv4.ignore-auto-dns=yes"
       else
         report_line 'applied' "profile $uuid has profile DNS disabled"
       fi
     done <<<"$listing"
   fi
-  report_line 'pending-reboot' 'cloned MAC, DHCP client-id and IPv6 identity rotate after reboot'
+  if ! ((SKIP_IDENTITY)); then
+    report_line 'pending-reboot' 'cloned MAC, DHCP client-id and IPv6 identity rotate after reboot'
+  fi
+}
+
+verify_nm_effective_dns() {
+  local effective rc=0
+  report_section 'NetworkManager DNS mode'
+  effective=$(nm_effective_dns) || rc=$?
+  case "$rc" in
+    0)
+      if [[ "$effective" == 'none' ]]; then
+        report_line 'applied' 'NetworkManager effective main.dns is none'
+      else
+        record_status 'mismatch' "NetworkManager effective main.dns is '$effective', expected 'none'; check conf.d ordering and NetworkManager-intern.conf"
+      fi
+      ;;
+    1)
+      record_status 'mismatch' 'NetworkManager merged configuration does not set main.dns=none'
+      ;;
+    2)
+      record_status 'mismatch' 'NetworkManager --print-config failed; cannot verify effective main.dns'
+      ;;
+    3)
+      report_line 'info' 'NetworkManager is not installed; it cannot overwrite /etc/resolv.conf'
+      ;;
+  esac
 }
 
 # ---------------------------------------------------------------------------
@@ -1003,6 +1090,7 @@ verify_dns() {
       done
     done < <(resolvectl dns 2>/dev/null || true)
   fi
+  verify_nm_effective_dns
 }
 
 # ---------------------------------------------------------------------------
@@ -1278,10 +1366,11 @@ print_summary() {
 }
 
 dry_run_plan() {
-  local dns='' modules='' network='' avahi='' ufw=''
+  local dns='' modules='' network='' identity='' avahi='' ufw=''
   ((SKIP_DNS)) && dns=' (skipped by --skip-dns)'
   ((SKIP_MODULES)) && modules=' (skipped by --skip-modules)'
-  ((SKIP_NETWORK)) && network=' (skipped by --skip-network)'
+  ((SKIP_NETWORK)) && network=' (skipped by --skip-network; DNS needs effective dns=none)'
+  ((SKIP_IDENTITY)) && identity=' (identity skipped by --skip-identity)'
   ((SKIP_AVAHI)) && avahi=' (skipped by --skip-avahi)'
   ((SKIP_UFW)) && ufw=' (skipped by --skip-ufw)'
 
@@ -1290,7 +1379,7 @@ dry_run_plan() {
   log "  [1/7] dependencies: dnscrypt-proxy + bind${dns}"
   log '  [2/7] sysctl: apply and verify per-key hardening + performance profiles'
   log "  [3/7] modules: modprobe install /bin/false policy${modules}"
-  log "  [4/7] NetworkManager: stable per-boot identity and profile DNS policy${network}"
+  log "  [4/7] NetworkManager: stable per-boot identity and profile DNS policy${network}${identity}"
   log "  [5/7] DNS: dnscrypt-proxy on 127.0.0.1:53, metadata check, resolver switch${dns}"
   log "  [6/7] resolved/Avahi/UFW: drop-in, publishing, optional sysctl alignment${dns}${avahi}${ufw}"
   log "  [7/7] verification: sysctl values, resolver paths, NSS and report${dns}"
@@ -1311,15 +1400,18 @@ run_check() {
   check_sysctl_candidate "$candidate"
 
   report_section 'files'
-  paths=(
-    /etc/sysctl.d/99-moriarty-hardening.conf
-    /etc/sysctl.d/99-moriarty-performance.conf
-    /etc/modprobe.d/99-moriarty-blacklist.conf
-    /etc/NetworkManager/conf.d/00-moriarty-identity.conf
-  )
+  paths=(/etc/sysctl.d/99-moriarty-hardening.conf)
+  if ! ((SKIP_MODULES)); then
+    paths+=(/etc/modprobe.d/99-moriarty-blacklist.conf)
+  fi
+  if ! ((SKIP_NETWORK)) && ! ((SKIP_IDENTITY)); then
+    paths+=(/etc/NetworkManager/conf.d/00-moriarty-identity.conf)
+  fi
   if ! ((SKIP_DNS)); then
+    if ! ((SKIP_NETWORK)); then
+      paths+=(/etc/NetworkManager/conf.d/90-dns-none.conf)
+    fi
     paths+=(
-      /etc/NetworkManager/conf.d/90-dns-none.conf
       /etc/dnscrypt-proxy/dnscrypt-proxy.toml
       /etc/systemd/resolved.conf.d/99-moriarty-dns.conf
     )
@@ -1340,7 +1432,9 @@ run_check() {
   fi
 
   if ! ((SKIP_NETWORK)); then
-    verify_networkmanager
+    if ! ((SKIP_DNS && SKIP_IDENTITY)); then
+      verify_networkmanager
+    fi
   fi
   if ! ((SKIP_MODULES)); then
     verify_module_policy /etc/modprobe.d/99-moriarty-blacklist.conf
@@ -1387,6 +1481,7 @@ main() {
       --profile=*) PROFILE=${1#*=} ;;
       --skip-modules) SKIP_MODULES=1 ;;
       --skip-network) SKIP_NETWORK=1 ;;
+      --skip-identity) SKIP_IDENTITY=1 ;;
       --skip-dns) SKIP_DNS=1 ;;
       --skip-avahi) SKIP_AVAHI=1 ;;
       --skip-ufw) SKIP_UFW=1 ;;
@@ -1408,6 +1503,18 @@ main() {
     balanced | strict) ;;
     *) die "invalid profile: $PROFILE (expected balanced or strict)" ;;
   esac
+  if ((SKIP_NETWORK && FORCE_PROFILE_DNS)); then
+    die '--skip-network and --force-profile-dns cannot be combined'
+  fi
+  if ((SKIP_NETWORK && FORCE_PROFILE_IDENTITY)); then
+    die '--skip-network and --force-profile-identity cannot be combined'
+  fi
+  if ((SKIP_IDENTITY && FORCE_PROFILE_IDENTITY)); then
+    die '--skip-identity and --force-profile-identity cannot be combined'
+  fi
+  if ((SKIP_DNS && FORCE_PROFILE_DNS)); then
+    die '--skip-dns and --force-profile-dns cannot be combined'
+  fi
   if ((USE_COLOR == 0)); then
     RED=''
     GREEN=''
@@ -1447,6 +1554,12 @@ main() {
   if ! ((SKIP_DNS)); then
     require_command timeout
   fi
+  # --skip-network leaves NetworkManager untouched. With encrypted DNS enabled,
+  # resolv.conf must not be under NetworkManager's control; verify that before
+  # changing anything.
+  if ((SKIP_NETWORK && !SKIP_DNS)); then
+    require_effective_dns_none
+  fi
 
   if ((ASSUME_YES == 0)); then
     [[ -t 0 ]] || die 'non-interactive shell: use --yes'
@@ -1479,8 +1592,12 @@ main() {
   capture_sysctl_state "$candidate" "$performance"
   capture_service_state
   if ! ((SKIP_NETWORK)); then
-    capture_networkmanager_profiles
-    capture_networkmanager_identity
+    if ! ((SKIP_DNS)) || { ((FORCE_PROFILE_IDENTITY)) && ! ((SKIP_IDENTITY)); }; then
+      capture_networkmanager_profiles
+    fi
+    if ! ((SKIP_IDENTITY)) && ((FORCE_PROFILE_IDENTITY)); then
+      capture_networkmanager_identity
+    fi
   fi
 
   log '[1/7] Dependencies'
@@ -1517,10 +1634,11 @@ main() {
 
   log '[4/7] Configuring NetworkManager identity policy'
   if ((SKIP_NETWORK)); then
-    ok 'NetworkManager phase skipped'
+    ok 'NetworkManager phase skipped; dns=none was verified if DNS is enabled'
   else
-    remove_managed_path /etc/NetworkManager/conf.d/00-mac-ip-randomize.conf
-    write_file /etc/NetworkManager/conf.d/00-moriarty-identity.conf <<'EOF'
+    if ! ((SKIP_IDENTITY)); then
+      remove_managed_path /etc/NetworkManager/conf.d/00-mac-ip-randomize.conf
+      write_file /etc/NetworkManager/conf.d/00-moriarty-identity.conf <<'EOF'
 [device]
 wifi.scan-rand-mac-address=yes
 
@@ -1536,6 +1654,9 @@ ipv6.dhcp-duid=ll
 ipv6.addr-gen-mode=stable-privacy
 ipv6.ip6-privacy=2
 EOF
+    else
+      ok 'NetworkManager identity policy skipped'
+    fi
     if ! ((SKIP_DNS)); then
       write_file /etc/NetworkManager/conf.d/90-dns-none.conf <<'EOF'
 [main]
@@ -1544,10 +1665,16 @@ EOF
     elif [[ -f /etc/NetworkManager/conf.d/90-dns-none.conf ]]; then
       warn 'DNS phase skipped; 90-dns-none.conf from a previous run is still in place'
     fi
-    modify_networkmanager_profiles
-    nmcli general reload || die 'NetworkManager could not reload its configuration'
-    verify_networkmanager
-    ok 'NetworkManager defaults and profiles updated'
+    if ! ((SKIP_DNS)) || { ((FORCE_PROFILE_IDENTITY)) && ! ((SKIP_IDENTITY)); }; then
+      modify_networkmanager_profiles
+    fi
+    if ! ((SKIP_DNS && SKIP_IDENTITY)); then
+      nmcli general reload || die 'NetworkManager could not reload its configuration'
+      verify_networkmanager
+      ok 'NetworkManager defaults and profiles updated'
+    else
+      ok 'NetworkManager identity and DNS changes skipped'
+    fi
   fi
 
   log '[5/7] Configuring encrypted DNS'
@@ -1556,6 +1683,7 @@ EOF
   else
     write_dnscrypt_config
     verify_resolver_metadata
+    require_effective_dns_none
     start_dnscrypt
     write_resolved_config
     systemctl try-restart systemd-resolved >/dev/null 2>&1 ||
@@ -1616,4 +1744,6 @@ EOF
   printf 'Packages installed by Moriarty are intentionally left installed by restore.\n'
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

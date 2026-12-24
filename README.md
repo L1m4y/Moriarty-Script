@@ -95,8 +95,9 @@ sudo ./moriarty-restore.sh /root/moriarty-backup.<timestamp>
 | `--profile balanced` | Default: strong hardening with live-media compatibility |
 | `--profile strict` | Adds kexec/panic hardening and blocks `squashfs`/`udf` |
 | `--skip-modules` | Do not write the modprobe blacklist |
-| `--skip-network` | Do not change NetworkManager identity or profile DNS |
-| `--skip-dns` | Do not install or configure `dnscrypt-proxy`, `/etc/resolv.conf`, or the NetworkManager DNS drop-in |
+| `--skip-network` | Do not modify NetworkManager at all. With DNS active, the run stops before changing the resolver unless `main.dns=none` is already effective |
+| `--skip-identity` | Do not change NetworkManager MAC/DHCP/IPv6 identity (defaults and profile fields); DNS policy still applies |
+| `--skip-dns` | Do not install or configure `dnscrypt-proxy`, `/etc/resolv.conf`, or the NetworkManager DNS drop-in/profiles |
 | `--skip-avahi` | Do not change Avahi publishing |
 | `--skip-ufw` | Do not align `/etc/ufw/sysctl.conf` |
 | `--force-profile-dns` | Also clear DNS on manual/static profiles |
