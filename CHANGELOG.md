@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.4.3
+
+### Fixed
+- `--check` retries direct DNSCrypt queries instead of failing on a single
+  transient lookup error. The readiness check during installation uses the
+  same helper with a longer retry budget, and the query result is captured
+  directly rather than passed through a `grep -q` pipeline under
+  `pipefail`.
+- Added regression coverage for a first-query failure followed by a successful
+  response, and for a resolver that remains unavailable after all retries.
+
 ## 2.4.2
 
 ### Fixed
