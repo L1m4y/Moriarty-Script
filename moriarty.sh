@@ -44,6 +44,12 @@ WARNINGS=0
 CHECK_ERRORS=0
 CHECK_WARNINGS=0
 ROOT_PREFIX=''
+TEMP_FILES=()
+
+register_temp() { TEMP_FILES+=("$1"); }
+cleanup_temps() {
+  ((${#TEMP_FILES[@]} == 0)) || rm -f -- "${TEMP_FILES[@]}" 2>/dev/null || true
+}
 
 if [[ -t 1 && -z ${NO_COLOR:-} ]]; then
   RED=$'\033[0;31m'
@@ -228,6 +234,7 @@ write_file() {
   install -d -m 0755 -- "$directory"
   temporary=$(mktemp "$directory/.${destination##*/}.moriarty.XXXXXX") ||
     die "cannot create temporary file for $destination"
+  register_temp "$temporary"
   if ! cat >"$temporary"; then
     rm -f -- "$temporary"
     die "cannot write temporary file for $destination"
@@ -429,6 +436,7 @@ apply_sysctl_profile() {
   local line key expected current actual temporary
   local normalized_expected normalized_actual
   temporary=$(mktemp "$BACKUP_DIR/sysctl-filtered.XXXXXX")
+  register_temp "$temporary"
   report_section "$label"
   while IFS= read -r line; do
     [[ "$line" =~ ^[[:space:]]*# ]] && continue
@@ -493,6 +501,7 @@ apply_performance_profile() {
 load_and_verify_sysctl() {
   local log line key expected actual path rejected=0
   log=$(mktemp /tmp/moriarty-sysctl.XXXXXX)
+  register_temp "$log"
   report_section 'sysctl load'
   if ! sysctl --system >"$log" 2>&1; then
     for path in "$@"; do
@@ -621,6 +630,7 @@ EOF
 write_module_policy() {
   local destination=$1 module temporary
   temporary=$(mktemp "$BACKUP_DIR/modules.XXXXXX")
+  register_temp "$temporary"
   {
     printf '%s\n' \
       '# Moriarty: prevents normal modprobe loading of rarely used protocols/filesystems.' \
@@ -1038,6 +1048,7 @@ verify_resolver_metadata() {
   [[ -f "$config" ]] || die "$config is missing"
   command -v timeout >/dev/null 2>&1 || die 'timeout is required to verify resolver metadata'
   temporary=$(mktemp /tmp/moriarty-resolvers.XXXXXX)
+  register_temp "$temporary"
   sed '/^[[:space:]]*server_names[[:space:]]*=/d' "$config" >"$temporary"
   if ! list=$(timeout 30 dnscrypt-proxy -list -config "$temporary" 2>/dev/null); then
     rm -f -- "$temporary"
@@ -1172,6 +1183,7 @@ set_avahi_publishing_off() {
   backup_path "$file"
   temporary=$(mktemp /etc/avahi/.avahi-daemon.conf.moriarty.XXXXXX) ||
     die 'cannot create Avahi temporary file'
+  register_temp "$temporary"
   awk '
     BEGIN { section=""; in_publish=0; publish_seen=0; key_seen=0 }
     /^\[[^]]+\][[:space:]]*$/ {
@@ -1216,6 +1228,7 @@ set_ufw_sysctl() {
   backup_path "$file"
   temporary=$(mktemp /etc/ufw/.sysctl.conf.moriarty.XXXXXX) ||
     die 'cannot create UFW sysctl temporary file'
+  register_temp "$temporary"
   output=$(awk -v key="$key" -v value="$value" '
     BEGIN { prefix=key "="; found=0 }
     {
@@ -1490,6 +1503,7 @@ on_exit() {
       printf 'Report: %s\n' "$REPORT_FILE" >&2
     fi
   fi
+  cleanup_temps
   exit "$status"
 }
 trap on_exit EXIT
@@ -1545,6 +1559,9 @@ run_check() {
   candidate=$(mktemp /tmp/moriarty-check-sysctl.XXXXXX)
   performance=$(mktemp /tmp/moriarty-check-performance.XXXXXX)
   REPORT_FILE=$(mktemp /tmp/moriarty-check-report.XXXXXX)
+  register_temp "$candidate"
+  register_temp "$performance"
+  register_temp "$REPORT_FILE"
   build_sysctl_candidate "$candidate"
   build_performance_candidate "$performance"
   report_section 'Moriarty check'

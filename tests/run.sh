@@ -584,6 +584,42 @@ awk -F '\t' -v OFS='\t' -v h="$hash" '
 ' "$backup/MANIFEST" >"$WORK_DIR/MANIFEST.new"
 cat "$WORK_DIR/MANIFEST.new" >"$backup/MANIFEST"
 
+# Strict v2 manifest field validation.
+manifest_snapshot="$WORK_DIR/MANIFEST.good"
+cp "$backup/MANIFEST" "$manifest_snapshot"
+restore_bad_manifest() {
+  local label=$1 line=$2
+  cp "$manifest_snapshot" "$backup/MANIFEST"
+  printf '%s\n' "$line" >>"$backup/MANIFEST"
+  if assert_exit 1 "$PROG_DIR/moriarty-restore.sh" --dry-run "$backup"; then
+    pass "$label"
+  else
+    fail "$label"
+  fi
+}
+restore_bad_manifest 'created entry requires - as checksum' \
+  $'created\t/etc/NetworkManager/conf.d/90-dns-none.conf\tbogus'
+restore_bad_manifest 'empty checksum column is rejected' \
+  $'created\t/etc/NetworkManager/conf.d/90-dns-none.conf\t'
+restore_bad_manifest 'extra manifest column is rejected' \
+  $'modified\t/etc/sysctl.d/99-moriarty-hardening.conf\t'"$hash"$'\textra'
+
+if ! compgen -G "$backup/.manifest.entries.*" >/dev/null; then
+  pass 'validation failure leaves no manifest temp file'
+else
+  fail 'validation failure leaves no manifest temp file'
+fi
+
+cp "$manifest_snapshot" "$backup/MANIFEST"
+mkdir -p "$backup/etc"
+ln -sfn /run/systemd/resolve/stub-resolv.conf "$backup/etc/resolv.conf"
+restore_bad_manifest 'invalid symlink base64 is rejected' \
+  $'modified\t/etc/resolv.conf\tlink:not-base64!'
+restore_bad_manifest 'altered symlink target is rejected' \
+  $'modified\t/etc/resolv.conf\tlink:'"$(printf '/tmp/wrong' | base64 -w0)"
+rm -f "$backup/etc/resolv.conf"
+cp "$manifest_snapshot" "$backup/MANIFEST"
+
 # Malicious manifest path is rejected.
 bad_backup=$(mktemp -d /root/moriarty-backup.BAD.XXXXXX)
 chmod 0700 "$bad_backup"
@@ -617,6 +653,115 @@ else
 fi
 chmod 0700 "$backup"
 
+# Real restore against an isolated root with mocked service tools.
+restore_bin="$WORK_DIR/restore-bin"
+restore_root=$(mktemp -d "$WORK_DIR/restore-root.XXXXXX")
+restore_backup=$(mktemp -d /root/moriarty-backup.RESTORE.XXXXXX)
+restore_log="$WORK_DIR/restore.log"
+mkdir -p "$restore_bin"
+for tool in systemctl nmcli sysctl; do
+  cat >"$restore_bin/$tool" <<'MOCK'
+#!/usr/bin/env bash
+printf '%s %s\n' "${0##*/}" "$*" >>"$RESTORE_LOG"
+exit 0
+MOCK
+  chmod +x "$restore_bin/$tool"
+done
+
+chmod 0700 "$restore_backup"
+mkdir -p \
+  "$restore_backup/etc/avahi" \
+  "$restore_backup/etc/NetworkManager/conf.d" \
+  "$restore_root/etc/avahi" \
+  "$restore_root/etc/NetworkManager/conf.d"
+printf 'original-avahi\n' >"$restore_backup/etc/avahi/avahi-daemon.conf"
+chmod 0644 "$restore_backup/etc/avahi/avahi-daemon.conf"
+ln -s /run/systemd/resolve/stub-resolv.conf "$restore_backup/etc/resolv.conf"
+printf 'changed-by-moriarty\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
+chmod 0600 "$restore_root/etc/avahi/avahi-daemon.conf"
+printf 'nameserver 127.0.0.1\n' >"$restore_root/etc/resolv.conf"
+printf '[main]\ndns=none\n' >"$restore_root/etc/NetworkManager/conf.d/90-dns-none.conf"
+
+{
+  printf '# moriarty-manifest-v2\n'
+  printf 'modified\t/etc/avahi/avahi-daemon.conf\t%s\n' \
+    "$(sha256sum "$restore_backup/etc/avahi/avahi-daemon.conf" | awk '{print $1}')"
+  printf 'modified\t/etc/resolv.conf\tlink:%s\n' \
+    "$(printf '/run/systemd/resolve/stub-resolv.conf' | base64 -w0)"
+  printf 'created\t/etc/NetworkManager/conf.d/90-dns-none.conf\t-\n'
+} >"$restore_backup/MANIFEST"
+chmod 0600 "$restore_backup/MANIFEST"
+
+uuid=11111111-1111-1111-1111-111111111111
+printf '%s|%s|%s|%s|%s|%s|%s|%s\n' \
+  "$uuid" \
+  "$(printf '9.9.9.9' | base64 -w0)" \
+  "$(printf 'no' | base64 -w0)" \
+  "$(printf '' | base64 -w0)" \
+  "$(printf 'no' | base64 -w0)" \
+  "$(printf 'auto' | base64 -w0)" \
+  "$(printf 'auto' | base64 -w0)" \
+  "" >"$restore_backup/networkmanager-profiles.tsv"
+printf '%s|connection.stable-id|%s\n' "$uuid" "$(printf 'stable' | base64 -w0)" \
+  >"$restore_backup/networkmanager-identity.tsv"
+printf 'kernel.kptr_restrict\t%s\n' "$(printf '1' | base64 -w0)" \
+  >"$restore_backup/sysctl-runtime.tsv"
+printf 'dnscrypt-proxy.service\tenabled\tactive\n' \
+  >"$restore_backup/systemd-units.tsv"
+chmod 0600 "$restore_backup"/*.tsv
+chown -R root:root "$restore_backup"
+
+if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" \
+  "$PROG_DIR/moriarty-restore.sh" --yes "$restore_backup" \
+  >"$WORK_DIR/restore-real.out" 2>&1; then
+  pass 'real restore completes against an isolated root'
+else
+  fail 'real restore completes against an isolated root'
+  cat "$WORK_DIR/restore-real.out" >&2
+fi
+
+if [[ "$(cat "$restore_root/etc/avahi/avahi-daemon.conf")" == 'original-avahi' ]]; then
+  pass 'real restore restores regular file contents'
+else
+  fail 'real restore restores regular file contents'
+fi
+if [[ -L "$restore_root/etc/resolv.conf" &&
+  "$(readlink "$restore_root/etc/resolv.conf")" == '/run/systemd/resolve/stub-resolv.conf' ]]; then
+  pass 'real restore restores symlinks without following them'
+else
+  fail 'real restore restores symlinks without following them'
+fi
+if [[ ! -e "$restore_root/etc/NetworkManager/conf.d/90-dns-none.conf" ]]; then
+  pass 'real restore removes files that did not exist before apply'
+else
+  fail 'real restore removes files that did not exist before apply'
+fi
+if grep -q 'nmcli connection modify 11111111-1111-1111-1111-111111111111 ipv4.dns 9.9.9.9' "$restore_log" &&
+  grep -q 'connection.stable-id stable' "$restore_log"; then
+  pass 'real restore replays NetworkManager profile and identity values'
+else
+  fail 'real restore replays NetworkManager profile and identity values'
+fi
+if grep -q 'sysctl -w kernel.kptr_restrict=1' "$restore_log"; then
+  pass 'real restore applies saved runtime sysctl values'
+else
+  fail 'real restore applies saved runtime sysctl values'
+fi
+if grep -q 'systemctl daemon-reload' "$restore_log" &&
+  grep -q 'systemctl enable dnscrypt-proxy.service' "$restore_log" &&
+  grep -q 'systemctl start dnscrypt-proxy.service' "$restore_log"; then
+  pass 'real restore replays saved systemd unit states'
+else
+  fail 'real restore replays saved systemd unit states'
+fi
+if [[ -z "$(find "$restore_root" -name '.moriarty-restore.*' -print -quit)" ]] &&
+  ! compgen -G "$restore_backup/.manifest.entries.*" >/dev/null; then
+  pass 'real restore leaves no temporary files behind'
+else
+  fail 'real restore leaves no temporary files behind'
+fi
+
+rm -rf "$restore_root" "$restore_backup"
 rm -rf "$backup"
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [[ "$FAIL" -eq 0 ]]

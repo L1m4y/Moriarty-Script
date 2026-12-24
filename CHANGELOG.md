@@ -24,6 +24,16 @@
   as info and do not cause false errors.
 - `MORIARTY_ROOT` lets `--check` run against a fixture tree; apply never
   redirects writes.
+- Restore validates v2 manifest fields strictly before writing anything:
+  `created` entries must use `-`, `modified` files must use lowercase 64-hex
+  SHA-256, symlink payloads must use a valid `link:<base64>` value matching
+  `readlink`, and rows must have exactly 3 non-empty columns. The old
+  tautological `[[ "$extra" == * ]]` check is gone.
+- Registered temp files (Avahi/UFW staging, resolver list, sysctl filter,
+  check candidates) are removed on exit. `MORIARTY_ROOT` also redirects
+  restore targets for isolated tests.
+- Tests now run a real restore into an isolated root with mocked
+  `systemctl`/`nmcli`/`sysctl` and cover the invalid-manifest cases above.
 
 ### Changed
 - Removed `net.ipv4.conf.*.arp_filter=1` and

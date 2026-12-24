@@ -19,6 +19,14 @@ LIST_ONLY=0
 USE_COLOR=1
 BACKUP_DIR=''
 LOCK_FILE='/run/lock/moriarty.lock'
+ROOT_PREFIX=''
+TEMP_FILES=()
+
+register_temp() { TEMP_FILES+=("$1"); }
+cleanup_temps() {
+  ((${#TEMP_FILES[@]} == 0)) || rm -f -- "${TEMP_FILES[@]}" 2>/dev/null || true
+}
+trap cleanup_temps EXIT
 
 if [[ -t 1 && -z ${NO_COLOR:-} ]]; then
   RED=$'\033[0;31m'
@@ -104,6 +112,7 @@ main() {
   local candidate newest found manifest_version=1
   local -a entries=()
   local action path checksum extra relative saved parent parent_real
+  local entries_file state_file state_mode target temporary lock_file
 
   while (($#)); do
     case "$1" in
@@ -145,6 +154,13 @@ main() {
     done
     ((found)) || log 'No Moriarty backups found.'
     exit 0
+  fi
+
+  if [[ -n ${MORIARTY_ROOT:-} ]]; then
+    command -v realpath >/dev/null 2>&1 || die 'realpath is required'
+    [[ -d "$MORIARTY_ROOT" ]] || die "MORIARTY_ROOT is not a directory: $MORIARTY_ROOT"
+    ROOT_PREFIX=$(realpath -e -- "$MORIARTY_ROOT") || die 'cannot resolve MORIARTY_ROOT'
+    [[ "$ROOT_PREFIX" == '/' ]] && ROOT_PREFIX=''
   fi
 
   if [[ -z "$BACKUP_DIR" ]]; then
@@ -203,25 +219,39 @@ main() {
   fi
 
   # Validate every manifest entry before changing anything.
-  if ((manifest_version == 2)); then
-    tail -n +2 "$MANIFEST" >"$BACKUP_DIR/.manifest.entries.$$" || die 'cannot read manifest'
-  else
-    cat "$MANIFEST" >"$BACKUP_DIR/.manifest.entries.$$"
-  fi
   entries_file="$BACKUP_DIR/.manifest.entries.$$"
-  while IFS=$'\t' read -r action path extra || [[ -n "${action:-}${path:-}${extra:-}" ]]; do
-    [[ -z "${action:-}" && -z "${path:-}" && -z "${extra:-}" ]] && continue
-    [[ "${extra:-}" == "" || "$manifest_version" == 1 ]] || true
-    [[ -z "${action:-}" || -z "${path:-}" ]] && die 'malformed MANIFEST entry'
-    [[ "$action" == modified || "$action" == created ]] || die "unknown MANIFEST action: $action"
-    if ((manifest_version == 2)); then
-      [[ "$extra" == * ]] || die 'malformed MANIFEST checksum'
+  register_temp "$entries_file"
+  if ((manifest_version == 2)); then
+    tail -n +2 "$MANIFEST" >"$entries_file" || die 'cannot read manifest'
+    if ! awk -F '\t' '
+      NF != 3 || $1 == "" || $2 == "" || $3 == "" { bad = 1 }
+      END { exit bad }
+    ' "$entries_file"; then
+      die 'malformed MANIFEST entry: expected 3 non-empty tab-separated columns'
     fi
+  else
+    cat "$MANIFEST" >"$entries_file" || die 'cannot read manifest'
+    if ! awk -F '\t' '
+      (NF != 2 && NF != 3) || $1 == "" || $2 == "" { bad = 1 }
+      END { exit bad }
+    ' "$entries_file"; then
+      die 'malformed v1 MANIFEST entry'
+    fi
+  fi
+  while IFS=$'\t' read -r action path extra; do
+    [[ -n "${action:-}" ]] || continue
+    [[ "$action" == modified || "$action" == created ]] || die "unknown MANIFEST action: $action"
     allowed_path "$path" || die "MANIFEST path is not allowed: $path"
     if [[ " ${entries[*]:-} " == *" $path "* ]]; then
       die "duplicate MANIFEST path: $path"
     fi
     entries+=("$path")
+    if ((manifest_version == 2)); then
+      if [[ "$action" == created ]]; then
+        [[ "$extra" == '-' ]] ||
+          die "created entry $path must use '-' as its checksum"
+      fi
+    fi
     if [[ "$action" == modified ]]; then
       relative=${path#/}
       saved="$BACKUP_DIR/$relative"
@@ -234,10 +264,11 @@ main() {
 
       if [[ -L "$saved" ]]; then
         if ((manifest_version == 2)); then
-          [[ "$extra" == link:* ]] ||
-            die "invalid checksum for symlink $path"
+          [[ "$extra" =~ ^link:[A-Za-z0-9+/]+=*$ ]] ||
+            die "invalid symlink checksum for $path"
           checksum=$(printf '%s' "${extra#link:}" | base64 -d 2>/dev/null) ||
             die "invalid base64 checksum for $path"
+          [[ -n "$checksum" ]] || die "empty symlink target in checksum for $path"
           [[ "$(readlink -- "$saved")" == "$checksum" ]] ||
             die "checksum mismatch for $path"
         fi
@@ -270,45 +301,53 @@ main() {
     (((8#$state_mode & 077) == 0)) || die "state file permissions are too broad: $state_file"
   done
 
-  # Lock the restore process like the apply process.
+  # Lock the restore process like the apply process. An isolated test root
+  # keeps its own lock so fixture tests never contend with the host.
   if ((DRY_RUN == 0)); then
-    install -d -m 0755 /run/lock
-    exec 9>"$LOCK_FILE" 2>/dev/null ||
+    lock_file="${ROOT_PREFIX}${LOCK_FILE}"
+    install -d -m 0755 -- "$(dirname -- "$lock_file")"
+    exec 9>"$lock_file" 2>/dev/null ||
       die 'cannot open the Moriarty lock file'
     flock -n 9 || die 'another Moriarty process (apply or restore) is already running'
   fi
 
   log 'Restoring managed files:'
-  if ((manifest_version == 2)); then
-    tail -n +2 "$MANIFEST"
-  else
-    cat "$MANIFEST"
-  fi | while IFS=$'\t' read -r action path; do
+  while IFS=$'\t' read -r action path extra; do
     [[ -n "${path:-}" ]] || continue
     relative=${path#/}
     saved="$BACKUP_DIR/$relative"
+    target="${ROOT_PREFIX}${path}"
     case "$action" in
       modified)
-        run install -d -m 0755 -- "$(dirname "$path")"
+        parent=$(dirname -- "$target")
+        run install -d -m 0755 -- "$parent"
         if ((DRY_RUN == 0)); then
-          temporary=$(mktemp "$(dirname "$path")/.moriarty-restore.XXXXXX")
+          temporary=$(mktemp "$parent/.moriarty-restore.XXXXXX") ||
+            die "cannot stage restore for $path"
+          register_temp "$temporary"
           cp -aT -- "$saved" "$temporary" || {
             rm -f -- "$temporary"
             die "cannot stage restore for $path"
           }
           sync -- "$temporary" 2>/dev/null || true
-          mv -fT -- "$temporary" "$path" ||
+          mv -fT -- "$temporary" "$target" ||
             die "cannot install restored $path"
-          sync -- "$(dirname "$path")" 2>/dev/null || true
+          sync -- "$parent" 2>/dev/null || true
         fi
         log "  restored $path"
         ;;
       created)
-        run rm -f -- "$path"
+        run rm -f -- "$target"
         log "  removed  $path"
         ;;
     esac
-  done
+  done < <(
+    if ((manifest_version == 2)); then
+      tail -n +2 "$MANIFEST"
+    else
+      cat "$MANIFEST"
+    fi
+  )
 
   # Saved NetworkManager profile fields.
   restore_networkmanager_profiles
