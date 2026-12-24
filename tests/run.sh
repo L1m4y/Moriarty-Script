@@ -142,8 +142,19 @@ fi
 # dry-run must reflect component skips instead of advertising disabled phases.
 "$PROG_DIR/moriarty.sh" --dry-run --yes --no-color --skip-dns \
   >"$WORK_DIR/dry-skip-dns.out" 2>&1 || true
+"$PROG_DIR/moriarty.sh" --dry-run --yes --no-color \
+  >"$WORK_DIR/dry-default.out" 2>&1 || true
+if grep -q 'Pending reboot' "$WORK_DIR/dry-default.out" &&
+  grep -q '90-dns-none.conf' "$WORK_DIR/dry-default.out" &&
+  grep -q 'Needs network connectivity' "$WORK_DIR/dry-default.out"; then
+  pass 'dry-run lists files, connectivity and pending-reboot items'
+else
+  fail 'dry-run lists files, connectivity and pending-reboot items'
+fi
+
 if grep -q 'skipped by --skip-dns' "$WORK_DIR/dry-skip-dns.out" &&
-  ! grep -q '90-dns-none' "$WORK_DIR/dry-skip-dns.out"; then
+  ! grep -q '90-dns-none' "$WORK_DIR/dry-skip-dns.out" &&
+  grep -q 'none (DNS phase skipped)' "$WORK_DIR/dry-skip-dns.out"; then
   pass 'dry-run reports --skip-dns'
 else
   fail 'dry-run reports --skip-dns'

@@ -1588,6 +1588,46 @@ dry_run_plan() {
   log "  [6/7] resolved/Avahi/UFW: drop-in, publishing, optional sysctl alignment${dns}${avahi}${ufw}"
   log "  [7/7] verification: sysctl values, resolver paths, NSS and report${dns}"
   log ''
+  log 'Files that would be written (each backed up first):'
+  log '  /etc/sysctl.d/99-moriarty-hardening.conf'
+  if [[ "$PERFORMANCE" == 'none' ]]; then
+    log '  (performance files removed if present: 99-moriarty-performance.conf, 99-moriarty-bbr.conf)'
+  else
+    log '  /etc/sysctl.d/99-moriarty-performance.conf'
+    log '  /etc/modules-load.d/99-moriarty-bbr.conf (if BBR needs loading)'
+  fi
+  ((SKIP_MODULES)) || log '  /etc/modprobe.d/99-moriarty-blacklist.conf'
+  if ! ((SKIP_NETWORK)) && ! ((SKIP_IDENTITY)); then
+    log '  /etc/NetworkManager/conf.d/00-moriarty-identity.conf'
+  fi
+  if ! ((SKIP_DNS)); then
+    if ! ((SKIP_NETWORK)); then
+      log '  /etc/NetworkManager/conf.d/90-dns-none.conf'
+    fi
+    log '  /etc/dnscrypt-proxy/dnscrypt-proxy.toml'
+    log '  /etc/systemd/resolved.conf.d/99-moriarty-dns.conf'
+    log '  /etc/resolv.conf (nameserver 127.0.0.1)'
+  fi
+  ((SKIP_AVAHI)) || log '  /etc/avahi/avahi-daemon.conf ([publish] disable-publishing=yes, if installed)'
+  ((SKIP_UFW)) || log '  /etc/ufw/sysctl.conf (rp_filter/log_martians alignment, if present)'
+  log ''
+  log 'Needs network connectivity:'
+  if ((SKIP_DNS)); then
+    log '  none (DNS phase skipped)'
+  else
+    log '  pacman package download; signed resolver-list fetch and metadata check'
+  fi
+  log ''
+  log 'Pending reboot (not fully effective until restart):'
+  ((SKIP_MODULES)) || log '  module blacklist for already-loaded/built-in modules'
+  if ! ((SKIP_NETWORK)) && ! ((SKIP_IDENTITY)); then
+    log '  cloned MAC, DHCP client-id/DUID and IPv6 identity rotation'
+  fi
+  [[ "$PERFORMANCE" != 'none' ]] && log '  tcp_bbr module load (persisted via modules-load.d)'
+  [[ "$PROFILE" == 'strict' ]] &&
+    log '  kernel.kexec_load_disabled=1 cannot be reverted until reboot'
+  log '  kernel.unprivileged_bpf_disabled=1 from older runs stays until reboot (persisted value is 2)'
+  log ''
   log 'No changes were made.'
 }
 

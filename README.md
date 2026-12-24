@@ -109,7 +109,7 @@ sudo ./moriarty-restore.sh /root/moriarty-backup.<timestamp>
 | `--force-profile-dns` | Also clear DNS on manual/static profiles |
 | `--force-profile-identity` | Set stable identity per profile, not only as defaults |
 | `--no-rollback` | Keep partial changes if a phase fails |
-| `-n`, `--dry-run` | Show planned operations without changing the system |
+| `-n`, `--dry-run` | Show phases, files to write, connectivity needs and pending-reboot items without changing the system (not a value-by-value diff) |
 | `--check` | Audit the current state without changing anything |
 | `-y`, `--yes` | Do not ask for confirmation |
 | `--no-color` | Disable colored output |

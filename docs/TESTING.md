@@ -69,6 +69,10 @@ says **pending** and must not be read as a passing result.
 | I14 | Concurrent apply and restore | Two terminals | The second process exits on the shared lock; no interleaved writes | pending |
 | I15 | Resolver metadata failure | Block `dnscrypt-proxy -list` or make it exceed 30 s | the run aborts and rolls back instead of switching to unverified resolvers | pending |
 | I16 | BPF migration from 2.3.2 | Host with `kernel.unprivileged_bpf_disabled=1` | run reports `pending-reboot`, persists `2`, and after one reboot `sysctl -n` returns `2` and `0` is accepted | pending |
+| I17 | Performance opt-in | Default run, then `--performance balanced` | default leaves qdisc/congestion untouched and removes tuning files; opt-in applies BBR/`fq` and reboot keeps them only when requested | pending |
+| I18 | Resolver drift after list refresh | Older cached list with a resolver later removed/changed | `--check-resolvers` (timer) exits non-zero and names the resolver; no silent switch | pending |
+| I19 | LAN discovery / IPv6-only | LAN with NAS/printer; IPv6-only network | `.local`/short names limitations documented and detected; IPv6-only shows upstreams/bootstrap unreachable instead of silent plaintext fallback | pending |
+| I20 | `--dry-run` fidelity | Each `--skip-*` combination | listed files/connectivity/pending-reboot match the real apply; no changes made | pending |
 
 ## How to record evidence
 

@@ -44,6 +44,10 @@
 - Documented plain-DNS bootstrap recurrence, declared (not proven) no-log/
   DNSSEC properties, trusted-upstream DNSSEC validation, and the
   `cache_min_ttl=2400` trade-off.
+- `--dry-run` now lists the files it would write (respecting `--skip-*` and
+  `--performance`), whether connectivity is needed, and which effects stay
+  pending until reboot (module policy, identity rotation, BBR load, strict
+  `kexec_load_disabled`). It is still a plan summary, not a full diff.
 
 ### Changed
 - Removed `net.ipv4.conf.*.arp_filter=1` and
