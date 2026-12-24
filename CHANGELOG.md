@@ -15,6 +15,16 @@
   configuration (not just from the presence of `90-dns-none.conf`), so a later
   file overriding `dns=default` is detected and reported as a mismatch.
 
+- `--check` now returns non-zero on any error, not only on mandatory sysctl
+  failures. It audits the hardening profile, the enabled performance profile,
+  NetworkManager identity and effective `main.dns`, IPv4 and IPv6 profile DNS,
+  DNS service/queries/resolv.conf/upstreams, module rules (missing module vs
+  missing rule), Avahi `[publish]` and service state, UFW's sysctl file, and
+  managed file presence gated by `--skip-*`. Skipped components are reported
+  as info and do not cause false errors.
+- `MORIARTY_ROOT` lets `--check` run against a fixture tree; apply never
+  redirects writes.
+
 ### Changed
 - Removed `net.ipv4.conf.*.arp_filter=1` and
   `net.ipv4.tcp_synack_retries=2` from the `balanced` profile; neither is a

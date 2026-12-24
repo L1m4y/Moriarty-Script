@@ -137,6 +137,7 @@ newest `/root/moriarty-backup.*`.
 - dnscrypt configuration is validated with `dnscrypt-proxy --check` before the service is enabled; a broken config aborts instead of starting a dead proxy.
 - Resolver metadata is verified before switching the resolver. If `dnscrypt-proxy -list` fails or times out, the run aborts instead of continuing with unverified DNSSEC/no-log filters.
 - Verification queries the real system path (`/etc/resolv.conf`) and reports `systemd-resolved` upstreams different from `127.0.0.1` or `::1`, instead of scanning a hard-coded list of addresses.
+- `--check` audits hardening sysctl, the enabled performance profile, NetworkManager identity and effective `main.dns`, IPv4/IPv6 profile DNS, DNS service and resolution path, module rules, Avahi `[publish]`, and UFW's sysctl file. Any `ERROR` (mismatch, missing file, rejected value, inactive DNS) makes it exit non-zero; components omitted with `--skip-*` are not reported as failures.
 - Spare `systemd.link` rules created by older Moriarty versions are removed, so only the NetworkManager identity layer remains.
 - Settings persist across reboots. The MAC and DHCP identity change after every reboot; the assigned IP address is still chosen by the DHCP server.
 - UFW is not installed or enabled by this script: only its sysctl override file is aligned.
