@@ -34,6 +34,16 @@
   restore targets for isolated tests.
 - Tests now run a real restore into an isolated root with mocked
   `systemctl`/`nmcli`/`sysctl` and cover the invalid-manifest cases above.
+- DNSCrypt maintenance: the resolver list now also uses the jsDelivr mirror
+  (Minisign signature still required), and the signing key follows the
+  installed version — Minisign 2 on dnscrypt-proxy ≥ 2.1.22, classic key on
+  older versions.
+- Pinned-resolver metadata is re-validated by `--check` and by the new
+  `--check-resolvers` mode (for systemd timers), catching drift after
+  background list refreshes instead of trusting apply-time validation forever.
+- Documented plain-DNS bootstrap recurrence, declared (not proven) no-log/
+  DNSSEC properties, trusted-upstream DNSSEC validation, and the
+  `cache_min_ttl=2400` trade-off.
 
 ### Changed
 - Removed `net.ipv4.conf.*.arp_filter=1` and

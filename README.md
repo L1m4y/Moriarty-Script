@@ -61,7 +61,7 @@ Full list in `moriarty.sh`.
 | `dns.digitale-gesellschaft.ch` | Digital Society (CH) | DNSSEC, no-logging |
 | bootstrap: `9.9.9.9`, `149.112.112.112` | Quad9 | plaintext, only to fetch the resolver list |
 
-Requires DNSSEC and no logging; servers failing either check are rejected. The bootstrap query is sent in clear text because the resolver list has to be fetched before dnscrypt can answer.
+Requires DNSSEC and no logging; servers failing either check are rejected. `require_nolog`/`require_dnssec` reflect the operators' declared properties, not cryptographic proof, and `systemd-resolved` does not re-validate DNSSEC locally (`DNSSEC=no` in its drop-in): validation is trusted to the chosen upstream. Bootstrap queries are sent in clear text to fetch the signed resolver list and locate DoH endpoints, and may recur when the list refreshes. The list is fetched from GitHub, dnscrypt.info and jsDelivr mirrors; the Minisign signature (Minisign 2 key on dnscrypt-proxy ≥ 2.1.22, classic key before) is the authenticity check, not the mirror.
 
 </details>
 
@@ -135,7 +135,7 @@ newest `/root/moriarty-backup.*`.
 - Every file overwritten is backed up first to `/root/moriarty-backup.<timestamp>/`, preserving its path inside `/etc`; the manifest drives `moriarty-restore.sh`.
 - If a phase fails after `/etc/resolv.conf` and the NetworkManager DNS file have been repointed at dnscrypt, both are restored before exit, so a failed run does not leave the machine without a working resolver.
 - dnscrypt configuration is validated with `dnscrypt-proxy --check` before the service is enabled; a broken config aborts instead of starting a dead proxy.
-- Resolver metadata is verified before switching the resolver. If `dnscrypt-proxy -list` fails or times out, the run aborts instead of continuing with unverified DNSSEC/no-log filters.
+- Resolver metadata is verified before switching the resolver. If `dnscrypt-proxy -list` fails or times out, the run aborts instead of continuing with unverified DNSSEC/no-log filters. `--check` re-validates it, and `moriarty.sh --check-resolvers` (exit non-zero on failure) can run from a systemd timer to catch drift after the resolver list updates; see `docs/USAGE.md`.
 - Verification queries the real system path (`/etc/resolv.conf`) and reports `systemd-resolved` upstreams different from `127.0.0.1` or `::1`, instead of scanning a hard-coded list of addresses.
 - `--check` audits hardening sysctl, the enabled performance profile, NetworkManager identity and effective `main.dns`, IPv4/IPv6 profile DNS, DNS service and resolution path, module rules, Avahi `[publish]`, and UFW's sysctl file. Any `ERROR` (mismatch, missing file, rejected value, inactive DNS) makes it exit non-zero; components omitted with `--skip-*` are not reported as failures.
 - Spare `systemd.link` rules created by older Moriarty versions are removed, so only the NetworkManager identity layer remains.

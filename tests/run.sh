@@ -295,6 +295,19 @@ printf 'dns=%s\n' "${FAKE_NM_MODE:-none}"
 printf '%s\n' '[connection]'
 printf '%s\n' 'connection.stable-id=${CONNECTION}/${BOOT}'
 MOCK
+cat >"$check_bin/dnscrypt-proxy" <<'MOCK'
+#!/usr/bin/env bash
+if [[ "${1:-}" == '-version' ]]; then
+  printf '%s\n' "${FAKE_DNSCRYPT_VERSION:-2.1.21}"
+  exit 0
+fi
+[[ ${FAKE_DNSCRYPT_LIST_FAIL:-0} == 1 ]] && exit 1
+if [[ ${FAKE_DNSCRYPT_LIST_DROP:-0} == 1 ]]; then
+  printf '%s\n' quad9-dnscrypt-ip4-nofilter-pri
+else
+  printf '%s\n' quad9-dnscrypt-ip4-nofilter-pri dns.digitale-gesellschaft.ch
+fi
+MOCK
 cat >"$check_bin/modprobe" <<'MOCK'
 #!/usr/bin/env bash
 module=${!#:-}
@@ -374,6 +387,9 @@ run_check_fixture() {
     FAKE_NM_IGNORE6="${FAKE_NM_IGNORE6-yes}" \
     FAKE_NM_LIST="${FAKE_NM_LIST-11111111-1111-1111-1111-111111111111:802-3-ethernet}" \
     FAKE_MODPROBE_UNBLOCKED="${FAKE_MODPROBE_UNBLOCKED-0}" \
+    FAKE_DNSCRYPT_LIST_FAIL="${FAKE_DNSCRYPT_LIST_FAIL-0}" \
+    FAKE_DNSCRYPT_LIST_DROP="${FAKE_DNSCRYPT_LIST_DROP-0}" \
+    FAKE_DNSCRYPT_VERSION="${FAKE_DNSCRYPT_VERSION-2.1.21}" \
     bash "$PROG_DIR/moriarty.sh" --check --no-color "$@" >"$output" 2>&1 || rc=$?
   return "$rc"
 }
@@ -489,6 +505,27 @@ else
   fail 'check fails on a performance sysctl mismatch'
 fi
 
+if ! FAKE_DNSCRYPT_LIST_FAIL=1 run_check_fixture "$check_root" "$WORK_DIR/check-resolver-fail.out" &&
+  grep -q 'could not enumerate resolver metadata' "$WORK_DIR/check-resolver-fail.out"; then
+  pass 'check fails when resolver metadata cannot be enumerated'
+else
+  fail 'check fails when resolver metadata cannot be enumerated'
+fi
+
+if ! FAKE_DNSCRYPT_LIST_DROP=1 run_check_fixture "$check_root" "$WORK_DIR/check-resolver-drop.out" &&
+  grep -q 'does not satisfy the configured resolver filters' "$WORK_DIR/check-resolver-drop.out"; then
+  pass 'check fails when a pinned resolver stops satisfying filters'
+else
+  fail 'check fails when a pinned resolver stops satisfying filters'
+fi
+
+if FAKE_DNSCRYPT_LIST_FAIL=1 PATH="$check_bin:$PATH" \
+  bash "$PROG_DIR/moriarty.sh" --check-resolvers --no-color >/dev/null 2>&1; then
+  fail '--check-resolvers exits non-zero on enumeration failure'
+else
+  pass '--check-resolvers exits non-zero on enumeration failure'
+fi
+
 skip_root="$WORK_DIR/check-skip-root"
 mkdir -p "$skip_root/etc/sysctl.d"
 printf '# fixture\n' >"$skip_root/etc/sysctl.d/99-moriarty-hardening.conf"
@@ -528,18 +565,40 @@ else
 fi
 
 # Resolver metadata verification must fail closed.
-resolver_fn=$(awk '
-  /^verify_resolver_metadata\(\) \{/ { capture = 1 }
+resolver_fns=$(awk '
+  /^(verify_resolver_metadata|resolver_metadata_ok)\(\) \{/ { capture = 1 }
   capture { print }
-  capture && /^\}$/ { exit }
+  capture && /^\}$/ { capture = 0 }
 ' "$PROG_DIR/moriarty.sh")
-if grep -Fq 'metadata check skipped' <<<"$resolver_fn"; then
+if grep -Fq 'metadata check skipped' <<<"$resolver_fns"; then
   fail 'resolver metadata verification fails closed'
-elif ! grep -Fq 'die '"'"'could not enumerate resolver metadata' <<<"$resolver_fn"; then
+elif ! grep -Fq 'die '"'"'pinned resolver metadata could not be verified' <<<"$resolver_fns"; then
   fail 'resolver metadata verification fails closed'
 else
   pass 'resolver metadata verification fails closed'
 fi
+
+if grep -Fq 'cdn.jsdelivr.net/gh/DNSCrypt/dnscrypt-resolvers' "$PROG_DIR/moriarty.sh"; then
+  pass 'resolver list includes the jsDelivr mirror'
+else
+  fail 'resolver list includes the jsDelivr mirror'
+fi
+
+# Minisign key follows the installed dnscrypt-proxy version.
+for version_pair in '2.1.21 RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3' \
+  '2.1.22 U0zhu61xblqoK2a1r2tjANyXlfw0R8D1n7ab3K3QIEjwnLgO2rvlBDCh'; do
+  read -r fake_version expected_key <<<"$version_pair"
+  got_key=$(FAKE_DNSCRYPT_VERSION="$fake_version" PATH="$check_bin:$PATH" bash -c '
+    source "$1/moriarty.sh"
+    trap - EXIT
+    dnscrypt_minisign_key
+  ' _ "$PROG_DIR" 2>/dev/null || true)
+  if [[ "$got_key" == "$expected_key" ]]; then
+    pass "minisign key for dnscrypt-proxy $fake_version"
+  else
+    fail "minisign key for dnscrypt-proxy $fake_version"
+  fi
+done
 
 assert_exit 0 "$PROG_DIR/moriarty-restore.sh" --help
 pass 'restore help exits 0'
