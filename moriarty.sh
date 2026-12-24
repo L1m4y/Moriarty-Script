@@ -16,6 +16,7 @@ PROFILE='balanced'
 PERFORMANCE='none'
 DRY_RUN=0
 CHECK_ONLY=0
+CHECK_RESOLVERS=0
 ASSUME_YES=0
 USE_COLOR=1
 ROLLBACK_ON_ERROR=1
@@ -114,6 +115,9 @@ Safety:
   --no-rollback             Keep partial changes if a phase fails
   -n, --dry-run             Show planned operations without changing the system
   --check                   Audit the current state without changing anything
+  --check-resolvers         Only re-verify pinned resolver metadata; exit
+                            non-zero if it cannot be verified or no longer
+                            satisfies the DNSSEC/no-log/no-filter filters
   -y, --yes                 Do not ask for confirmation
       --no-color            Disable colored output
   -h, --help                Show this help and exit
@@ -1005,12 +1009,34 @@ verify_nm_effective_dns() {
 # DNS
 # ---------------------------------------------------------------------------
 
+# DNSCrypt 2.1.22 added post-quantum Minisign 2 list signatures. Use the new
+# key only when the installed binary supports it; older versions keep the
+# classic key (still maintained for them, so this is not a break-fix).
+dnscrypt_minisign_key() {
+  local version major minor patch rest
+  version=$(dnscrypt-proxy -version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+  IFS=. read -r major minor patch rest <<<"${version:-0.0.0}"
+  major=${major:-0}
+  minor=${minor:-0}
+  patch=${patch:-0}
+  if ((major > 2 || (major == 2 && minor > 1) || (\
+    major == 2 && minor == 1 && patch >= 22))); then
+    printf '%s\n' 'U0zhu61xblqoK2a1r2tjANyXlfw0R8D1n7ab3K3QIEjwnLgO2rvlBDCh'
+  else
+    printf '%s\n' 'RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3'
+  fi
+}
+
 write_dnscrypt_config() {
-  write_file /etc/dnscrypt-proxy/dnscrypt-proxy.toml <<'EOF'
+  local minisign_key
+  minisign_key=$(dnscrypt_minisign_key)
+  write_file /etc/dnscrypt-proxy/dnscrypt-proxy.toml <<EOF
 # Moriarty: local encrypted resolver.
 # server_names is an explicit, pinned list. The require_* filters do not apply
 # to explicit names, so Moriarty verifies the metadata with dnscrypt-proxy -list
-# before switching the host resolver.
+# before switching the host resolver. The require_* flags below only assert the
+# operators' declared properties; they are not cryptographic proof of no-logging
+# or of correct DNSSEC validation by the upstream.
 listen_addresses = ['127.0.0.1:53']
 server_names = ['quad9-dnscrypt-ip4-nofilter-pri', 'dns.digitale-gesellschaft.ch']
 
@@ -1020,14 +1046,18 @@ require_nofilter = true
 doh_servers = true
 dnscrypt_servers = true
 ipv4_servers = true
+# IPv6-only upstreams are not used; see docs/COMPATIBILITY.md.
 ipv6_servers = false
 
 cache = true
 cache_size = 4096
+# 2400s (40 min) minimum TTL reduces query volume but can delay adopting DNS
+# failover/record changes. Lower it if you run frequently changing services.
 cache_min_ttl = 2400
 
-# Bootstrap is plain DNS and is used only to fetch the signed resolver list or
-# to locate DoH endpoints. User queries are sent through the encrypted servers.
+# Bootstrap is plain DNS. It is used to fetch the signed resolver list and to
+# locate DoH endpoints, and may be needed again when the list refreshes; it is
+# not a one-time-only event. User queries go through the encrypted servers.
 bootstrap_resolvers = ['9.9.9.9:53', '149.112.112.112:53']
 ignore_system_dns = true
 netprobe_timeout = 30
@@ -1035,24 +1065,33 @@ block_unqualified = true
 block_undelegated = true
 
 [sources.public-resolvers]
-urls = ['https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/public-resolvers.md', 'https://download.dnscrypt.info/resolvers-list/v3/public-resolvers.md']
+urls = ['https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/public-resolvers.md', 'https://download.dnscrypt.info/resolvers-list/v3/public-resolvers.md', 'https://cdn.jsdelivr.net/gh/DNSCrypt/dnscrypt-resolvers@master/v3/public-resolvers.md']
 cache_file = '/var/cache/dnscrypt-proxy/public-resolvers.md'
-minisign_key = 'RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3'
+minisign_key = '$minisign_key'
 refresh_delay = 72
 EOF
 }
 
-verify_resolver_metadata() {
-  local config=/etc/dnscrypt-proxy/dnscrypt-proxy.toml
+# Returns 0 only when both pinned resolvers are present in a filtered list.
+# Used by apply (fail closed), --check, and --check-resolvers (for timers).
+resolver_metadata_ok() {
+  local config=${1:-/etc/dnscrypt-proxy/dnscrypt-proxy.toml}
   local temporary list name failed=0
-  [[ -f "$config" ]] || die "$config is missing"
-  command -v timeout >/dev/null 2>&1 || die 'timeout is required to verify resolver metadata'
+  if [[ ! -f "$config" ]]; then
+    record_status 'missing' "$config is missing"
+    return 1
+  fi
+  if ! command -v timeout >/dev/null 2>&1; then
+    record_status 'mismatch' 'timeout is required to verify resolver metadata'
+    return 1
+  fi
   temporary=$(mktemp /tmp/moriarty-resolvers.XXXXXX)
   register_temp "$temporary"
   sed '/^[[:space:]]*server_names[[:space:]]*=/d' "$config" >"$temporary"
   if ! list=$(timeout 30 dnscrypt-proxy -list -config "$temporary" 2>/dev/null); then
     rm -f -- "$temporary"
-    die 'could not enumerate resolver metadata; refusing to continue without verifying the DNSSEC/no-log filters'
+    record_status 'mismatch' 'could not enumerate resolver metadata; DNSSEC/no-log filters cannot be verified'
+    return 1
   fi
   report_section 'resolver metadata'
   for name in quad9-dnscrypt-ip4-nofilter-pri dns.digitale-gesellschaft.ch; do
@@ -1064,8 +1103,12 @@ verify_resolver_metadata() {
     fi
   done
   rm -f -- "$temporary"
-  ((failed == 0)) ||
-    die 'a pinned resolver no longer satisfies the security filters; review server_names'
+  ((failed == 0))
+}
+
+verify_resolver_metadata() {
+  resolver_metadata_ok ||
+    die 'pinned resolver metadata could not be verified or no longer satisfies the filters; refusing to continue'
 }
 
 start_dnscrypt() {
@@ -1549,7 +1592,7 @@ dry_run_plan() {
 }
 
 run_check() {
-  local candidate performance path full
+  local candidate performance path full cfg
   local -a paths=()
   if [[ -n ${MORIARTY_ROOT:-} ]]; then
     [[ -d "$MORIARTY_ROOT" ]] || die "MORIARTY_ROOT is not a directory: $MORIARTY_ROOT"
@@ -1628,6 +1671,11 @@ run_check() {
   fi
   if ! ((SKIP_DNS)); then
     verify_dns
+    cfg=$(hostpath /etc/dnscrypt-proxy/dnscrypt-proxy.toml)
+    if [[ -f "$cfg" ]]; then
+      resolver_metadata_ok "$cfg" ||
+        record_status 'mismatch' 'pinned resolvers no longer satisfy the DNSSEC/no-log/no-filter filters (revalidation)'
+    fi
   fi
   if ! ((SKIP_AVAHI)); then
     verify_avahi
@@ -1663,6 +1711,7 @@ main() {
         ;;
       -n | --dry-run) DRY_RUN=1 ;;
       --check) CHECK_ONLY=1 ;;
+      --check-resolvers) CHECK_RESOLVERS=1 ;;
       -y | --yes) ASSUME_YES=1 ;;
       --profile)
         (($# >= 2)) || die '--profile requires an argument'
@@ -1726,6 +1775,17 @@ main() {
 
   if ((CHECK_ONLY && DRY_RUN)); then
     die 'choose either --check or --dry-run, not both'
+  fi
+  if ((CHECK_RESOLVERS && (CHECK_ONLY || DRY_RUN))); then
+    die 'choose either --check-resolvers or --check/--dry-run, not both'
+  fi
+  if ((CHECK_RESOLVERS)); then
+    if resolver_metadata_ok; then
+      ok 'pinned resolvers still satisfy the DNSSEC/no-log/no-filter filters'
+      exit 0
+    fi
+    warn 'pinned resolver metadata check failed; see journal/report output above'
+    exit 1
   fi
   if ((CHECK_ONLY)); then
     run_check

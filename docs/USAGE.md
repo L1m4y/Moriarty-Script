@@ -55,6 +55,42 @@ The full report is copied to `/tmp/moriarty-check-report.txt`.
 For testing against a fixture tree, `MORIARTY_ROOT=/path` prefixes the files
 read by `--check`; apply never uses it.
 
+Resolver metadata is also re-validated by `--check`. Because dnscrypt-proxy
+refreshes its resolver list in the background (explicit `server_names` are not
+re-filtered by `require_*`), run the dedicated mode periodically, for example
+with a daily timer:
+
+```ini
+# /etc/systemd/system/moriarty-resolver-check.service
+[Unit]
+Description=Moriarty pinned resolver metadata check
+After=network-online.target dnscrypt-proxy.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /ruta/a/moriarty.sh --check-resolvers --no-color
+```
+
+```ini
+# /etc/systemd/system/moriarty-resolver-check.timer
+[Unit]
+Description=Daily Moriarty resolver metadata revalidation
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+Unit=moriarty-resolver-check.service
+
+[Install]
+WantedBy=timers.target
+```
+
+A failure exits non-zero and is visible in the journal/`systemctl --failed`;
+it does not silently switch resolvers. Review `server_names` in
+`/etc/dnscrypt-proxy/dnscrypt-proxy.toml` and re-run Moriarty to recover.
+
 ## Post-run checks
 
 ```bash
