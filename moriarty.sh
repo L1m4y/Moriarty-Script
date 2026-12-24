@@ -10,7 +10,7 @@ IFS=$'\n\t'
 export LC_ALL=C
 
 PROG=${0##*/}
-VERSION='2.4.0'
+VERSION='2.4.1'
 
 PROFILE='balanced'
 PERFORMANCE='none'
@@ -503,26 +503,68 @@ apply_performance_profile() {
 }
 
 load_and_verify_sysctl() {
-  local log line key expected actual path rejected=0
+  local log line key expected actual path failed_key
+  local -a bad_keys=()
+  report_section 'sysctl load'
+
+  # Other providers (e.g. CachyOS 99-hardening.conf) may pin
+  # unprivileged_bpf_disabled=1. Applied before Moriarty's file at boot, that
+  # locks the key to 1 for the boot, so Moriarty's 2 cannot take effect until
+  # that other file changes. Report the conflict instead of blaming our file.
+  for path in /etc/sysctl.d/*.conf; do
+    [[ -f "$path" && "$path" != '/etc/sysctl.d/99-moriarty-hardening.conf' ]] || continue
+    if grep -Eq '^[[:space:]]*kernel\.unprivileged_bpf_disabled[[:space:]]*=[[:space:]]*1[[:space:]]*$' "$path" 2>/dev/null; then
+      warn "$path pins kernel.unprivileged_bpf_disabled=1 and may override Moriarty's 2 at boot"
+      report_line 'warning' "$path pins kernel.unprivileged_bpf_disabled=1; Moriarty's 2 may stay pending until that file changes"
+    fi
+  done
+
+  # Test each Moriarty file on its own. (Attributing a global
+  # `sysctl --system` failure by grepping for our basename always matches the
+  # "* Applying ..." line, so foreign errors looked like ours.)
+  for path in "$@"; do
+    log=$(mktemp /tmp/moriarty-sysctl.XXXXXX)
+    register_temp "$log"
+    if ! sysctl -p "$path" >"$log" 2>&1; then
+      bad_keys=()
+      while IFS= read -r line; do
+        if [[ "$line" =~ setting\ key\ \"([^\"]+)\" ]]; then
+          bad_keys+=("${BASH_REMATCH[1]}")
+        fi
+      done <"$log"
+      actual=$(sysctl -n kernel.unprivileged_bpf_disabled 2>/dev/null || true)
+      local tolerated=1
+      ((${#bad_keys[@]} > 0)) || tolerated=0
+      for failed_key in "${bad_keys[@]}"; do
+        if [[ "$failed_key" == 'kernel.unprivileged_bpf_disabled' && "$actual" == '1' ]] &&
+          grep -Eq '^[[:space:]]*kernel\.unprivileged_bpf_disabled[[:space:]]*=[[:space:]]*2[[:space:]]*$' "$path"; then
+          continue
+        fi
+        tolerated=0
+      done
+      if ((tolerated)); then
+        warn "$path: kernel.unprivileged_bpf_disabled stays 1 until reboot; 2 is persisted"
+        report_line 'pending-reboot' 'kernel.unprivileged_bpf_disabled = 2 is scheduled for the next boot'
+      else
+        cat "$log" >&2
+        rm -f -- "$log"
+        die "sysctl rejected $path"
+      fi
+    fi
+    rm -f -- "$log"
+  done
+
+  # Best-effort full reload so other providers settle; the per-key
+  # verification below decides success, not --system's exit code.
   log=$(mktemp /tmp/moriarty-sysctl.XXXXXX)
   register_temp "$log"
-  report_section 'sysctl load'
   if ! sysctl --system >"$log" 2>&1; then
-    for path in "$@"; do
-      if grep -Fq -- "$(basename "$path")" "$log"; then
-        rejected=1
-      fi
-    done
-    if ((rejected)); then
-      cat "$log" >&2
-      rm -f -- "$log"
-      die 'sysctl --system rejected a Moriarty profile'
-    fi
     warn 'sysctl --system reported errors in files not owned by Moriarty; see report'
     while IFS= read -r line; do
+      [[ "$line" == sysctl:* ]] || continue
       report_line 'warning' "sysctl --system: $line"
+      printf '%s\n' "$line" >&2
     done <"$log"
-    cat "$log" >&2
   fi
   rm -f -- "$log"
 

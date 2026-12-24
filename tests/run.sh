@@ -557,6 +557,45 @@ else
   fail 'check fails when a managed file is missing'
 fi
 
+# load_and_verify_sysctl must not attribute foreign --system errors to Moriarty.
+if grep -Fq 'grep -Fq -- "$(basename "$path")"' "$PROG_DIR/moriarty.sh"; then
+  fail 'sysctl load does not attribute errors by basename grep'
+else
+  pass 'sysctl load does not attribute errors by basename grep'
+fi
+
+filtered="$WORK_DIR/filtered.conf"
+printf 'kernel.unprivileged_bpf_disabled = 2\n' >"$filtered"
+mkdir -p "$WORK_DIR/bpfcase"
+if bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  REPORT_FILE="$2/report"
+  : >"$REPORT_FILE"
+  sysctl() {
+    case "${1:-}" in
+      -p)
+        printf "sysctl: setting key \"kernel.unprivileged_bpf_disabled\": Operation not permitted\n" >&2
+        return 1
+        ;;
+      -n)
+        [[ "${2:-}" == "kernel.unprivileged_bpf_disabled" ]] && echo 1
+        return 0
+        ;;
+      --system)
+        printf "sysctl: setting key \"some.foreign.key\": Operation not permitted\n" >&2
+        return 1
+        ;;
+    esac
+    return 0
+  }
+  load_and_verify_sysctl "$3"
+' _ "$PROG_DIR" "$WORK_DIR/bpfcase" "$filtered" >/dev/null 2>&1; then
+  pass 'locked BPF pending-reboot loads despite foreign sysctl errors'
+else
+  fail 'locked BPF pending-reboot loads despite foreign sysctl errors'
+fi
+
 # Apply and restore must share one lock.
 apply_lock=$(grep -m1 '^LOCK_FILE=' "$PROG_DIR/moriarty.sh" | cut -d= -f2-)
 restore_lock=$(grep -m1 '^LOCK_FILE=' "$PROG_DIR/moriarty-restore.sh" | cut -d= -f2-)

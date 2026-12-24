@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.4.1
+
+### Fixed
+- `load_and_verify_sysctl` no longer blames Moriarty files for errors from
+  other providers. It used to run `sysctl --system` and, when that exited
+  non-zero (for example the `Operation not permitted` from CachyOS'
+  `99-hardening.conf` pinning `kernel.unprivileged_bpf_disabled=1`), grep the
+  log for Moriarty's basename — which always matches the `* Applying ...`
+  line — and abort with a rollback. Each Moriarty file is now loaded with
+  `sysctl -p` individually (tolerating only the locked `1`→`2` BPF migration),
+  `--system` is best-effort, and a foreign file pinning
+  `unprivileged_bpf_disabled=1` is reported as a warning instead.
+
 ## 2.4.0
 
 ### Fixed
