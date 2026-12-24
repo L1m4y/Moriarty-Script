@@ -15,11 +15,11 @@ jobs:
       - name: Install checks
         run: sudo apt-get update && sudo apt-get install -y shellcheck shfmt
       - name: Bash syntax
-        run: bash -n moriarty.sh && bash -n moriarty-restore.sh && bash -n tests/run.sh
+        run: bash -n moriarty.sh && bash -n moriarty-restore.sh && bash -n lib/restore-policy.sh && bash -n tests/run.sh
       - name: ShellCheck
-        run: shellcheck -x moriarty.sh moriarty-restore.sh tests/run.sh
+        run: shellcheck -x moriarty.sh moriarty-restore.sh lib/restore-policy.sh tests/run.sh
       - name: shfmt
-        run: shfmt -d -i 2 -ci moriarty.sh moriarty-restore.sh tests/run.sh
+        run: shfmt -d -i 2 -ci moriarty.sh moriarty-restore.sh lib/restore-policy.sh tests/run.sh
 
   tests:
     runs-on: ubuntu-latest
