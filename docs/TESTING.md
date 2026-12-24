@@ -7,13 +7,19 @@ make check       # syntax + shellcheck + shfmt
 make test        # tests/run.sh
 ```
 
-`tests/run.sh` validates CLI behavior, and — when run as root — creates
-synthetic v2 backups to check manifest checksums, ownership, permissions,
-path allow-listing, and symlink rejection. It also asserts structural
-invariants: apply and restore share the same lock file, `CHANGES_STARTED` is set
-before `ensure_bbr_module`, resolver metadata verification fails closed, and
-`--dry-run --skip-dns` reports the skip. It uses a private temporary directory
-and has no dependency beyond bash, coreutils, `awk`, and `util-linux`.
+`tests/run.sh` validates CLI behavior and `--check` against a fixture tree
+(`MORIARTY_ROOT`) with mocked `sysctl`, `systemctl`, `dig`, `getent`,
+`resolvectl`, `nmcli`, `NetworkManager` and `modprobe`: inactive DNSCrypt,
+foreign `resolv.conf`, effective `dns=default`, residual IPv4/IPv6 profile DNS,
+sysctl mismatches, unblocked modules, Avahi/UFW misconfiguration, performance
+profile mismatches, missing files and skipped components are all exercised.
+When run as root it also creates synthetic v2 backups to check manifest
+checksums, ownership, permissions, path allow-listing, and symlink rejection.
+It asserts structural invariants too: apply and restore share the same lock
+file, `CHANGES_STARTED` is set before `ensure_bbr_module`, resolver metadata
+verification fails closed, and `--dry-run` reports component skips. It uses a
+private temporary directory and has no dependency beyond bash, coreutils,
+`awk`, and `util-linux`.
 
 CI runs two jobs: shellcheck/shfmt on Ubuntu, and `tests/run.sh` as root inside
 an `archlinux:latest` container.
@@ -26,9 +32,10 @@ an `archlinux:latest` container.
   files) is never exercised.
 - Restore tests are always `--dry-run`. No test copies files back or takes the
   restore lock.
-- There is no coverage of `--profile`, `--force-profile-*`, `--no-rollback`, or
-  the runtime effects of `--skip-*`; those flags are only checked through
-  `--dry-run` output.
+- `--profile strict`, `--force-profile-*` and `--no-rollback` are not exercised
+  end-to-end; `--skip-*` is covered through `--dry-run` output and `--check`
+  fixtures, not by a real apply. The cloud VM/reboot/real-NetworkManager
+  scenarios below are still mandatory before release.
 - Nothing is tested against real hardware, Wi-Fi, IPv6, 802.1X, or a reboot.
 
 CI proves that the code is syntactically valid and that the manifest validation

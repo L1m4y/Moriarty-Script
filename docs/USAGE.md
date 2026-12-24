@@ -29,6 +29,32 @@ sudo bash moriarty.sh --yes --profile balanced
 
 Old `garbato-*` and earlier Moriarty filenames are removed after being backed up.
 
+## Audit mode
+
+```bash
+sudo bash moriarty.sh --check
+```
+
+`--check` does not modify the system. It audits:
+
+- hardening sysctl values (and the performance profile when not `none`);
+- managed file presence according to the selected `--skip-*` flags;
+- NetworkManager identity defaults, effective `main.dns`, and IPv4/IPv6
+  profile DNS;
+- `dnscrypt-proxy.service`, `/etc/resolv.conf`, direct and system DNS queries,
+  NSS resolution, and foreign upstreams reported by `resolvectl`;
+- module policy rules, distinguishing missing modules from missing rules;
+- Avahi `[publish] disable-publishing` and service state;
+- UFW's sysctl file only (it never claims that UFW or its rules are active).
+
+Exit code is `0` only when there are no errors. Mismatches, missing managed
+files, inactive DNS and unblocked modules are errors. Skipped components,
+unavailable kernel keys and `pending-reboot` values are warnings, not errors.
+The full report is copied to `/tmp/moriarty-check-report.txt`.
+
+For testing against a fixture tree, `MORIARTY_ROOT=/path` prefixes the files
+read by `--check`; apply never uses it.
+
 ## Post-run checks
 
 ```bash

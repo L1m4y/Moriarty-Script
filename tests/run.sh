@@ -219,6 +219,296 @@ else
   fail 'performance balanced includes TCP backlog tuning'
 fi
 
+# --check fixtures and mocks: verify exit codes and component coverage.
+check_bin="$WORK_DIR/check-bin"
+check_root="$WORK_DIR/check-root"
+check_map="$WORK_DIR/check-sysctl.map"
+mkdir -p "$check_bin"
+cat >"$check_bin/sysctl" <<'MOCK'
+#!/usr/bin/env bash
+if [[ "$1" == '-n' ]]; then
+  key=${2:-}
+  [[ -n "$key" ]] || exit 1
+  value=$(awk -F '\t' -v k="$key" '$1 == k { print $2; found = 1 } END { exit !found }' "$SYSCTL_MAP") || exit 1
+  printf '%s\n' "$value"
+  exit 0
+fi
+exit 1
+MOCK
+cat >"$check_bin/systemctl" <<'MOCK'
+#!/usr/bin/env bash
+action=${1:-}
+shift || true
+last=${!#:-}
+case "$action" in
+  is-active)
+    [[ " ${FAKE_ACTIVE:-} " == *" $last "* ]] && exit 0
+    exit 3
+    ;;
+  is-enabled)
+    [[ " ${FAKE_ENABLED:-} " == *" $last "* ]] && exit 0
+    exit 1
+    ;;
+esac
+exit 0
+MOCK
+cat >"$check_bin/dig" <<'MOCK'
+#!/usr/bin/env bash
+[[ ${FAKE_DIG_OK:-1} == 1 ]] || exit 1
+printf '93.184.216.34\n'
+MOCK
+cat >"$check_bin/getent" <<'MOCK'
+#!/usr/bin/env bash
+[[ ${FAKE_GETENT_OK:-1} == 1 ]] || exit 1
+printf '93.184.216.34 example.com\n'
+MOCK
+cat >"$check_bin/resolvectl" <<'MOCK'
+#!/usr/bin/env bash
+[[ "$1" == 'dns' ]] || exit 0
+printf 'Link 2 (eth0): %s\n' "${FAKE_RESOLVECTL:-127.0.0.1}"
+MOCK
+cat >"$check_bin/nmcli" <<'MOCK'
+#!/usr/bin/env bash
+if [[ "$1" == '-t' && "$2" == '-f' && "$3" == 'UUID,TYPE' && "$4" == 'connection' && "$5" == 'show' ]]; then
+  printf '%s\n' "${FAKE_NM_LIST:-11111111-1111-1111-1111-111111111111:802-3-ethernet}"
+  exit 0
+fi
+if [[ "$1" == '-g' ]]; then
+  case "$2" in
+    connection.type) printf '802-3-ethernet\n' ;;
+    ipv4.method) printf 'auto\n' ;;
+    ipv4.dns) printf '%s\n' "${FAKE_NM_DNS4:-}" ;;
+    ipv4.ignore-auto-dns) printf '%s\n' "${FAKE_NM_IGNORE4:-yes}" ;;
+    ipv6.method) printf 'auto\n' ;;
+    ipv6.dns) printf '%s\n' "${FAKE_NM_DNS6:-}" ;;
+    ipv6.ignore-auto-dns) printf '%s\n' "${FAKE_NM_IGNORE6:-yes}" ;;
+    *) printf '\n' ;;
+  esac
+  exit 0
+fi
+exit 0
+MOCK
+cat >"$check_bin/NetworkManager" <<'MOCK'
+#!/usr/bin/env bash
+printf '%s\n' '[main]'
+printf 'dns=%s\n' "${FAKE_NM_MODE:-none}"
+printf '%s\n' '[connection]'
+printf '%s\n' 'connection.stable-id=${CONNECTION}/${BOOT}'
+MOCK
+cat >"$check_bin/modprobe" <<'MOCK'
+#!/usr/bin/env bash
+module=${!#:-}
+if [[ ${FAKE_MODPROBE_UNBLOCKED:-0} == 1 ]]; then
+  printf 'insmod /lib/modules/test/%s.ko\n' "$module"
+  exit 0
+fi
+printf 'install /bin/false\n'
+exit 0
+MOCK
+chmod +x "$check_bin"/*
+
+mkdir -p \
+  "$check_root/etc/sysctl.d" \
+  "$check_root/etc/modprobe.d" \
+  "$check_root/etc/NetworkManager/conf.d" \
+  "$check_root/etc/dnscrypt-proxy" \
+  "$check_root/etc/systemd/resolved.conf.d" \
+  "$check_root/etc/avahi" \
+  "$check_root/etc/ufw"
+printf '# fixture\n' >"$check_root/etc/sysctl.d/99-moriarty-hardening.conf"
+printf '# fixture\n' >"$check_root/etc/modprobe.d/99-moriarty-blacklist.conf"
+printf '[connection]\nconnection.stable-id=${CONNECTION}/${BOOT}\nethernet.cloned-mac-address=stable\n' \
+  >"$check_root/etc/NetworkManager/conf.d/00-moriarty-identity.conf"
+printf '[main]\ndns=none\n' >"$check_root/etc/NetworkManager/conf.d/90-dns-none.conf"
+printf '# fixture\n' >"$check_root/etc/dnscrypt-proxy/dnscrypt-proxy.toml"
+printf '# fixture\n' >"$check_root/etc/systemd/resolved.conf.d/99-moriarty-dns.conf"
+printf 'nameserver 127.0.0.1\n' >"$check_root/etc/resolv.conf"
+printf '[publish]\ndisable-publishing=yes\n' >"$check_root/etc/avahi/avahi-daemon.conf"
+cat >"$check_root/etc/ufw/sysctl.conf" <<'FIXTURE'
+net/ipv4/conf/all/rp_filter=2
+net/ipv4/conf/default/rp_filter=2
+net/ipv4/conf/all/log_martians=1
+net/ipv4/conf/default/log_martians=1
+FIXTURE
+
+check_cand="$WORK_DIR/check-hardening.conf"
+bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  build_sysctl_candidate "$2"
+' _ "$PROG_DIR" "$check_cand"
+awk -F '=' '
+  /^[a-z]/ {
+    key = $1
+    gsub(/[[:space:]]/, "", key)
+    value = $0
+    sub(/^[^=]*=/, "", value)
+    gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
+    printf "%s\t%s\n", key, value
+  }
+' "$check_cand" >"$check_map"
+printf 'net.ipv4.tcp_available_congestion_control\treno cubic bbr\n' >>"$check_map"
+
+clone_check_root() {
+  local target
+  target=$(mktemp -d "$WORK_DIR/root.XXXXXX")
+  cp -a "$check_root/." "$target/"
+  printf '%s' "$target"
+}
+
+run_check_fixture() {
+  local root=$1 output=$2
+  shift 2
+  local rc=0
+  env MORIARTY_ROOT="$root" PATH="$check_bin:$PATH" \
+    SYSCTL_MAP="${SYSCTL_MAP:-$check_map}" \
+    FAKE_ACTIVE="${FAKE_ACTIVE-dnscrypt-proxy.service}" \
+    FAKE_ENABLED="${FAKE_ENABLED-}" \
+    FAKE_DIG_OK="${FAKE_DIG_OK-1}" \
+    FAKE_GETENT_OK="${FAKE_GETENT_OK-1}" \
+    FAKE_RESOLVECTL="${FAKE_RESOLVECTL-127.0.0.1}" \
+    FAKE_NM_MODE="${FAKE_NM_MODE-none}" \
+    FAKE_NM_DNS4="${FAKE_NM_DNS4-}" \
+    FAKE_NM_DNS6="${FAKE_NM_DNS6-}" \
+    FAKE_NM_IGNORE4="${FAKE_NM_IGNORE4-yes}" \
+    FAKE_NM_IGNORE6="${FAKE_NM_IGNORE6-yes}" \
+    FAKE_NM_LIST="${FAKE_NM_LIST-11111111-1111-1111-1111-111111111111:802-3-ethernet}" \
+    FAKE_MODPROBE_UNBLOCKED="${FAKE_MODPROBE_UNBLOCKED-0}" \
+    bash "$PROG_DIR/moriarty.sh" --check --no-color "$@" >"$output" 2>&1 || rc=$?
+  return "$rc"
+}
+
+if run_check_fixture "$check_root" "$WORK_DIR/check-good.out"; then
+  pass 'check passes on a complete fixture'
+else
+  fail 'check passes on a complete fixture'
+  cat "$WORK_DIR/check-good.out" >&2
+fi
+
+if ! FAKE_ACTIVE='' run_check_fixture "$check_root" "$WORK_DIR/check-dnscrypt-off.out"; then
+  pass 'check fails when dnscrypt is stopped'
+else
+  fail 'check fails when dnscrypt is stopped'
+fi
+if grep -q 'dnscrypt-proxy.service is not active' "$WORK_DIR/check-dnscrypt-off.out"; then
+  pass 'check names the inactive dnscrypt service'
+else
+  fail 'check names the inactive dnscrypt service'
+fi
+
+resolv_root=$(clone_check_root)
+printf 'nameserver 8.8.8.8\n' >"$resolv_root/etc/resolv.conf"
+if ! run_check_fixture "$resolv_root" "$WORK_DIR/check-resolv.out" &&
+  grep -q 'resolv.conf does not point to 127.0.0.1' "$WORK_DIR/check-resolv.out"; then
+  pass 'check fails on a foreign resolv.conf'
+else
+  fail 'check fails on a foreign resolv.conf'
+fi
+
+if ! FAKE_NM_MODE='default' run_check_fixture "$check_root" "$WORK_DIR/check-dnsmode.out" &&
+  grep -q "main.dns is 'default'" "$WORK_DIR/check-dnsmode.out"; then
+  pass 'check fails when NetworkManager effective dns is not none'
+else
+  fail 'check fails when NetworkManager effective dns is not none'
+fi
+
+if ! FAKE_NM_DNS6='2001:4860:4860::8888' run_check_fixture "$check_root" "$WORK_DIR/check-ipv6.out" &&
+  grep -q 'still carries IPv6 DNS' "$WORK_DIR/check-ipv6.out"; then
+  pass 'check fails on residual IPv6 profile DNS'
+else
+  fail 'check fails on residual IPv6 profile DNS'
+fi
+
+bad_sysctl_map="$WORK_DIR/check-bad-sysctl.map"
+awk -F '\t' -v OFS='\t' '$1 == "kernel.kptr_restrict" { $2 = "1" } { print }' \
+  "$check_map" >"$bad_sysctl_map"
+if ! SYSCTL_MAP="$bad_sysctl_map" run_check_fixture "$check_root" "$WORK_DIR/check-sysctl.out" &&
+  grep -q 'kernel.kptr_restrict' "$WORK_DIR/check-sysctl.out"; then
+  pass 'check fails on a sysctl mismatch'
+else
+  fail 'check fails on a sysctl mismatch'
+fi
+
+if ! FAKE_MODPROBE_UNBLOCKED=1 run_check_fixture "$check_root" "$WORK_DIR/check-modules.out" &&
+  grep -q 'is not blocked' "$WORK_DIR/check-modules.out"; then
+  pass 'check fails when a module rule is missing'
+else
+  fail 'check fails when a module rule is missing'
+fi
+
+avahi_root=$(clone_check_root)
+printf '[publish]\ndisable-publishing=no\n' >"$avahi_root/etc/avahi/avahi-daemon.conf"
+if ! run_check_fixture "$avahi_root" "$WORK_DIR/check-avahi.out" &&
+  grep -q 'Avahi \[publish\]' "$WORK_DIR/check-avahi.out"; then
+  pass 'check fails when Avahi publishing is enabled'
+else
+  fail 'check fails when Avahi publishing is enabled'
+fi
+
+ufw_root=$(clone_check_root)
+sed -i 's|^net/ipv4/conf/all/rp_filter=2$|net/ipv4/conf/all/rp_filter=1|' "$ufw_root/etc/ufw/sysctl.conf"
+if ! run_check_fixture "$ufw_root" "$WORK_DIR/check-ufw.out" &&
+  grep -q 'UFW net/ipv4/conf/all/rp_filter' "$WORK_DIR/check-ufw.out"; then
+  pass 'check fails when the UFW sysctl file is misaligned'
+else
+  fail 'check fails when the UFW sysctl file is misaligned'
+fi
+
+perf_root=$(clone_check_root)
+printf '# fixture\n' >"$perf_root/etc/sysctl.d/99-moriarty-performance.conf"
+perf_cand="$WORK_DIR/check-performance.conf"
+PATH="$check_bin:$PATH" SYSCTL_MAP="$check_map" bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  PERFORMANCE=balanced
+  build_performance_candidate "$2"
+' _ "$PROG_DIR" "$perf_cand"
+awk -F '=' '
+  /^[a-z]/ {
+    key = $1
+    gsub(/[[:space:]]/, "", key)
+    value = $0
+    sub(/^[^=]*=/, "", value)
+    gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
+    printf "%s\t%s\n", key, value
+  }
+' "$perf_cand" >>"$check_map"
+if run_check_fixture "$perf_root" "$WORK_DIR/check-perf-ok.out" --performance balanced; then
+  pass 'check validates the performance profile when enabled'
+else
+  fail 'check validates the performance profile when enabled'
+  cat "$WORK_DIR/check-perf-ok.out" >&2
+fi
+bad_perf_map="$WORK_DIR/check-bad-perf.map"
+awk -F '\t' -v OFS='\t' '$1 == "net.core.default_qdisc" { $2 = "cake" } { print }' \
+  "$check_map" >"$bad_perf_map"
+if ! SYSCTL_MAP="$bad_perf_map" run_check_fixture "$perf_root" "$WORK_DIR/check-perf-bad.out" --performance balanced &&
+  grep -q 'net.core.default_qdisc' "$WORK_DIR/check-perf-bad.out"; then
+  pass 'check fails on a performance sysctl mismatch'
+else
+  fail 'check fails on a performance sysctl mismatch'
+fi
+
+skip_root="$WORK_DIR/check-skip-root"
+mkdir -p "$skip_root/etc/sysctl.d"
+printf '# fixture\n' >"$skip_root/etc/sysctl.d/99-moriarty-hardening.conf"
+if run_check_fixture "$skip_root" "$WORK_DIR/check-skips.out" \
+  --skip-modules --skip-network --skip-dns --skip-avahi --skip-ufw; then
+  pass 'check does not report false errors for skipped components'
+else
+  fail 'check does not report false errors for skipped components'
+  cat "$WORK_DIR/check-skips.out" >&2
+fi
+
+missing_root=$(clone_check_root)
+rm -f "$missing_root/etc/sysctl.d/99-moriarty-hardening.conf"
+if ! run_check_fixture "$missing_root" "$WORK_DIR/check-missing.out" &&
+  grep -q '99-moriarty-hardening.conf is missing' "$WORK_DIR/check-missing.out"; then
+  pass 'check fails when a managed file is missing'
+else
+  fail 'check fails when a managed file is missing'
+fi
+
 # Apply and restore must share one lock.
 apply_lock=$(grep -m1 '^LOCK_FILE=' "$PROG_DIR/moriarty.sh" | cut -d= -f2-)
 restore_lock=$(grep -m1 '^LOCK_FILE=' "$PROG_DIR/moriarty-restore.sh" | cut -d= -f2-)

@@ -41,6 +41,9 @@ SYSCTL_MISMATCH=0
 SYSCTL_PENDING_REBOOT=0
 SYSCTL_FAILURES=0
 WARNINGS=0
+CHECK_ERRORS=0
+CHECK_WARNINGS=0
+ROOT_PREFIX=''
 
 if [[ -t 1 && -z ${NO_COLOR:-} ]]; then
   RED=$'\033[0;31m'
@@ -156,12 +159,29 @@ report_line() {
   printf '[%s] %s\n' "$status" "$message" >>"$REPORT_FILE"
 }
 
+# Prepend the optional test root to a system path. ROOT_PREFIX is only set by
+# --check when MORIARTY_ROOT is provided; apply never redirects system writes.
+hostpath() {
+  printf '%s%s' "$ROOT_PREFIX" "$1"
+}
+
 record_status() {
   local status=$1 message=$2
   report_line "$status" "$message"
   case "$status" in
     applied) ;;
-    *) warn "$message" ;;
+    info | warning | skipped | pending | pending-reboot | unsupported)
+      if ((CHECK_ONLY)); then
+        CHECK_WARNINGS=$((CHECK_WARNINGS + 1))
+      fi
+      warn "$message"
+      ;;
+    *)
+      if ((CHECK_ONLY)); then
+        CHECK_ERRORS=$((CHECK_ERRORS + 1))
+      fi
+      warn "$message"
+      ;;
   esac
 }
 
@@ -531,8 +551,8 @@ load_and_verify_sysctl() {
 }
 
 check_sysctl_candidate() {
-  local candidate=$1 line key expected actual
-  report_section 'sysctl audit'
+  local candidate=$1 label=${2:-hardening} line key expected actual
+  report_section "sysctl audit: $label"
   while IFS= read -r line; do
     [[ "$line" =~ ^[[:space:]]*# ]] && continue
     [[ "$line" =~ ^[[:space:]]*$ ]] && continue
@@ -615,20 +635,27 @@ write_module_policy() {
 }
 
 verify_module_policy() {
-  local destination=$1 module output
+  local destination=$1 module output rc
   report_section 'module policy'
   if [[ ! -f "$destination" ]]; then
     record_status 'missing' "$destination is missing"
     return 0
   fi
   while IFS= read -r module; do
-    output=$(modprobe -n -v "$module" 2>/dev/null || true)
+    set +e
+    output=$(modprobe -n -v "$module" 2>&1)
+    rc=$?
+    set -e
     if grep -Fq 'install /bin/false' <<<"$output"; then
       report_line 'applied' "modprobe rule active for $module"
-    elif [[ -z "$output" ]]; then
+    elif grep -Fq 'not found' <<<"$output"; then
       report_line 'unsupported' "module $module is not available on this kernel"
+    elif [[ "$rc" -ne 0 ]]; then
+      report_line 'unsupported' "module $module cannot be inspected (modprobe exit $rc)"
+    elif [[ -z "$output" ]]; then
+      report_line 'unsupported' "module $module is built in; modprobe rules cannot block it"
     else
-      record_status 'pending' "module $module is not blocked yet; reboot may be required"
+      record_status 'mismatch' "module $module is not blocked by the expected modprobe rule"
     fi
   done < <(module_list)
 }
@@ -881,8 +908,9 @@ restore_networkmanager_identity() {
 }
 
 verify_networkmanager() {
-  local config=/etc/NetworkManager/conf.d/00-moriarty-identity.conf
-  local listing uuid type dns4 method4 ignore4
+  local config
+  config=$(hostpath /etc/NetworkManager/conf.d/00-moriarty-identity.conf)
+  local listing uuid type dns4 method4 ignore4 dns6 method6 ignore6
   report_section 'NetworkManager'
   if ! ((SKIP_IDENTITY)); then
     if [[ -f "$config" ]]; then
@@ -912,17 +940,30 @@ verify_networkmanager() {
       method4=$(nm_value "$uuid" ipv4.method)
       dns4=$(nm_value "$uuid" ipv4.dns)
       ignore4=$(nm_value "$uuid" ipv4.ignore-auto-dns)
+      method6=$(nm_value "$uuid" ipv6.method)
+      dns6=$(nm_value "$uuid" ipv6.dns)
+      ignore6=$(nm_value "$uuid" ipv6.ignore-auto-dns)
       if [[ "$method4" != 'manual' && -n "$dns4" ]]; then
-        record_status 'mismatch' "profile $uuid still carries DNS '$dns4'"
+        record_status 'mismatch' "profile $uuid still carries IPv4 DNS '$dns4'"
       elif [[ "$ignore4" != 'yes' ]]; then
         record_status 'mismatch' "profile $uuid does not set ipv4.ignore-auto-dns=yes"
       else
-        report_line 'applied' "profile $uuid has profile DNS disabled"
+        report_line 'applied' "profile $uuid has IPv4 profile DNS disabled"
+      fi
+      if [[ "$method6" != 'manual' && -n "$dns6" ]]; then
+        record_status 'mismatch' "profile $uuid still carries IPv6 DNS '$dns6'"
+      elif [[ "$ignore6" != 'yes' ]]; then
+        record_status 'mismatch' "profile $uuid does not set ipv6.ignore-auto-dns=yes"
+      else
+        report_line 'applied' "profile $uuid has IPv6 profile DNS disabled"
       fi
     done <<<"$listing"
   fi
   if ! ((SKIP_IDENTITY)); then
     report_line 'pending-reboot' 'cloned MAC, DHCP client-id and IPv6 identity rotate after reboot'
+  fi
+  if ! ((SKIP_DNS)); then
+    verify_nm_effective_dns
   fi
 }
 
@@ -1073,9 +1114,10 @@ dns_is_loopback() {
 }
 
 verify_dns() {
-  local line token
+  local line token resolv
+  resolv=$(hostpath /etc/resolv.conf)
   report_section 'DNS'
-  if ! grep -Eq '^[[:space:]]*nameserver[[:space:]]+127\.0\.0\.1$' /etc/resolv.conf; then
+  if ! grep -Eq '^[[:space:]]*nameserver[[:space:]]+127\.0\.0\.1$' "$resolv" 2>/dev/null; then
     record_status 'mismatch' '/etc/resolv.conf does not point to 127.0.0.1'
   else
     report_line 'applied' '/etc/resolv.conf points to 127.0.0.1'
@@ -1112,7 +1154,9 @@ verify_dns() {
       done
     done < <(resolvectl dns 2>/dev/null || true)
   fi
-  verify_nm_effective_dns
+  if ((SKIP_NETWORK)); then
+    verify_nm_effective_dns
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -1196,6 +1240,83 @@ set_ufw_sysctl() {
   chown --reference="$file" "$temporary" 2>/dev/null || true
   sync -- "$temporary" 2>/dev/null || true
   mv -fT -- "$temporary" "$file"
+}
+
+verify_avahi() {
+  local config value
+  config=$(hostpath /etc/avahi/avahi-daemon.conf)
+  report_section 'Avahi'
+  if [[ ! -f "$config" ]]; then
+    report_line 'info' 'Avahi is not installed; nothing to verify'
+    return 0
+  fi
+  value=$(awk '
+    BEGIN { sec = ""; value = "" }
+    /^\[[^]]+\][[:space:]]*$/ {
+      sec = tolower($0)
+      gsub(/^[[:space:]]*\[|\][[:space:]]*$/, "", sec)
+      next
+    }
+    sec == "publish" && $0 ~ /^[[:space:]]*disable-publishing[[:space:]]*=/ {
+      line = $0
+      sub(/^[^=]*=/, "", line)
+      gsub(/[[:space:]]/, "", line)
+      value = tolower(line)
+    }
+    END { print value }
+  ' "$config")
+  if [[ "$value" == 'yes' ]]; then
+    report_line 'applied' 'Avahi publishing is disabled in [publish]'
+  else
+    record_status 'mismatch' "Avahi [publish] disable-publishing is '${value:-unset}', expected 'yes'"
+  fi
+  if command -v systemctl >/dev/null 2>&1; then
+    if systemctl is-active --quiet avahi-daemon; then
+      report_line 'applied' 'avahi-daemon.service is active'
+    elif systemctl is-enabled --quiet avahi-daemon; then
+      record_status 'mismatch' 'avahi-daemon.service is enabled but not active'
+    else
+      report_line 'info' 'avahi-daemon.service is not active or enabled'
+    fi
+  fi
+}
+
+verify_ufw() {
+  local file pair key expected value
+  file=$(hostpath /etc/ufw/sysctl.conf)
+  report_section 'UFW sysctl'
+  if [[ ! -f "$file" ]]; then
+    report_line 'info' 'UFW sysctl file is not present; UFW is not installed or not configured'
+    return 0
+  fi
+  for pair in \
+    net/ipv4/conf/all/rp_filter=2 \
+    net/ipv4/conf/default/rp_filter=2 \
+    net/ipv4/conf/all/log_martians=1 \
+    net/ipv4/conf/default/log_martians=1; do
+    key=${pair%%=*}
+    expected=${pair##*=}
+    value=$(awk -v key="$key" '
+      /^[[:space:]]*#/ { next }
+      {
+        line = $0
+        sub(/^[[:space:]]*/, "", line)
+        if (index(line, key "=") == 1 || index(line, key " = ") == 1) {
+          split(line, parts, "=")
+          value = parts[2]
+          gsub(/[[:space:]]/, "", value)
+          last = value
+        }
+      }
+      END { print last }
+    ' "$file")
+    if [[ "$value" == "$expected" ]]; then
+      report_line 'applied' "UFW $key=$expected"
+    else
+      record_status 'mismatch' "UFW $key is '${value:-unset}', expected '$expected'"
+    fi
+  done
+  report_line 'info' 'UFW sysctl file checked only; firewall state and rules are not verified'
 }
 
 # ---------------------------------------------------------------------------
@@ -1385,6 +1506,10 @@ print_summary() {
   printf '  sysctl mismatch:    %s\n' "$SYSCTL_MISMATCH"
   printf '  sysctl next boot:   %s\n' "$SYSCTL_PENDING_REBOOT"
   printf '  warnings:           %s\n' "$WARNINGS"
+  if ((CHECK_ONLY)); then
+    printf '  check errors:       %s\n' "$CHECK_ERRORS"
+    printf '  check warnings:     %s\n' "$CHECK_WARNINGS"
+  fi
 }
 
 dry_run_plan() {
@@ -1410,20 +1535,46 @@ dry_run_plan() {
 }
 
 run_check() {
-  local candidate performance path
+  local candidate performance path full
   local -a paths=()
+  if [[ -n ${MORIARTY_ROOT:-} ]]; then
+    [[ -d "$MORIARTY_ROOT" ]] || die "MORIARTY_ROOT is not a directory: $MORIARTY_ROOT"
+    ROOT_PREFIX=$(realpath -e -- "$MORIARTY_ROOT") || die 'cannot resolve MORIARTY_ROOT'
+    [[ "$ROOT_PREFIX" == '/' ]] && ROOT_PREFIX=''
+  fi
   candidate=$(mktemp /tmp/moriarty-check-sysctl.XXXXXX)
   performance=$(mktemp /tmp/moriarty-check-performance.XXXXXX)
   REPORT_FILE=$(mktemp /tmp/moriarty-check-report.XXXXXX)
   build_sysctl_candidate "$candidate"
-  build_performance_candidate "$performance" >/dev/null 2>&1 || true
+  build_performance_candidate "$performance"
   report_section 'Moriarty check'
-  report_line 'info' "version=$VERSION profile=$PROFILE"
-  check_sysctl_candidate "$candidate"
+  report_line 'info' "version=$VERSION profile=$PROFILE performance=$PERFORMANCE"
+  if [[ -n "$ROOT_PREFIX" ]]; then
+    report_line 'info' "audit root=$ROOT_PREFIX"
+  fi
+
+  report_section 'skipped components'
+  ((SKIP_MODULES)) && report_line 'info' 'modules skipped by --skip-modules'
+  ((SKIP_NETWORK)) && report_line 'info' 'NetworkManager skipped by --skip-network'
+  ((SKIP_IDENTITY)) && report_line 'info' 'NetworkManager identity skipped by --skip-identity'
+  ((SKIP_DNS)) && report_line 'info' 'DNS skipped by --skip-dns'
+  ((SKIP_AVAHI)) && report_line 'info' 'Avahi skipped by --skip-avahi'
+  ((SKIP_UFW)) && report_line 'info' 'UFW skipped by --skip-ufw'
+  [[ "$PERFORMANCE" == 'none' ]] &&
+    report_line 'info' 'performance profile disabled (--performance none)'
+
+  check_sysctl_candidate "$candidate" 'hardening'
+  if [[ "$PERFORMANCE" != 'none' ]]; then
+    if [[ -s "$performance" ]]; then
+      check_sysctl_candidate "$performance" "performance ($PERFORMANCE)"
+    else
+      record_status 'warning' "performance profile $PERFORMANCE requested but no settings are applicable on this kernel"
+    fi
+  fi
 
   report_section 'files'
   paths=(/etc/sysctl.d/99-moriarty-hardening.conf)
-  if [[ "$PERFORMANCE" != 'none' ]]; then
+  if [[ "$PERFORMANCE" != 'none' ]] && [[ -s "$performance" ]]; then
     paths+=(/etc/sysctl.d/99-moriarty-performance.conf)
   fi
   if ! ((SKIP_MODULES)); then
@@ -1442,19 +1593,13 @@ run_check() {
     )
   fi
   for path in "${paths[@]}"; do
-    if [[ -f "$path" ]]; then
+    full=$(hostpath "$path")
+    if [[ -f "$full" ]]; then
       report_line 'applied' "$path exists"
     else
-      report_line 'missing' "$path is missing"
+      record_status 'missing' "$path is missing"
     fi
   done
-  if ! ((SKIP_DNS)); then
-    if grep -Eq '^[[:space:]]*nameserver[[:space:]]+127\.0\.0\.1$' /etc/resolv.conf 2>/dev/null; then
-      report_line 'applied' '/etc/resolv.conf points to 127.0.0.1'
-    else
-      record_status 'mismatch' '/etc/resolv.conf does not point to 127.0.0.1'
-    fi
-  fi
 
   if ! ((SKIP_NETWORK)); then
     if ! ((SKIP_DNS && SKIP_IDENTITY)); then
@@ -1462,24 +1607,28 @@ run_check() {
     fi
   fi
   if ! ((SKIP_MODULES)); then
-    verify_module_policy /etc/modprobe.d/99-moriarty-blacklist.conf
+    verify_module_policy "$(hostpath /etc/modprobe.d/99-moriarty-blacklist.conf)"
   fi
   if ! ((SKIP_DNS)); then
     verify_dns
   fi
+  if ! ((SKIP_AVAHI)); then
+    verify_avahi
+  fi
+  if ! ((SKIP_UFW)); then
+    verify_ufw
+  fi
 
   print_summary
-  if ((SYSCTL_FAILURES > 0)); then
-    warn "check found $SYSCTL_FAILURES mandatory sysctl failures"
-    cp "$REPORT_FILE" /tmp/moriarty-check-report.txt 2>/dev/null || true
-    log 'Full report copied to /tmp/moriarty-check-report.txt'
-    rm -f -- "$candidate" "$performance"
-    return 1
-  fi
-  ok 'check completed without mandatory sysctl failures'
+  report_line 'info' "check_errors=$CHECK_ERRORS check_warnings=$CHECK_WARNINGS"
   cp "$REPORT_FILE" /tmp/moriarty-check-report.txt 2>/dev/null || true
   log 'Full report copied to /tmp/moriarty-check-report.txt'
   rm -f -- "$candidate" "$performance"
+  if ((CHECK_ERRORS > 0 || SYSCTL_FAILURES > 0)); then
+    warn "check found $CHECK_ERRORS error(s) and $SYSCTL_FAILURES mandatory sysctl failure(s)"
+    return 1
+  fi
+  ok 'check completed without errors'
   return 0
 }
 
