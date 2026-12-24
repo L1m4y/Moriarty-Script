@@ -13,6 +13,7 @@ PROG=${0##*/}
 VERSION='2.3.5'
 
 PROFILE='balanced'
+PERFORMANCE='none'
 DRY_RUN=0
 CHECK_ONLY=0
 ASSUME_YES=0
@@ -75,7 +76,16 @@ Usage: sudo ./$PROG [options]
 
 Profiles:
   --profile balanced   Default: strong hardening with live-media compatibility
-  --profile strict     Adds kexec/panic hardening and blocks squashfs/udf
+  --profile strict     Adds kexec/panic hardening, disables SysRq, and blocks
+                       squashfs/udf
+
+Performance (opt-in, disabled by default):
+  --performance none      Default: do not change qdisc, congestion control or
+                          TCP tuning; remove Moriarty's previous tuning files
+  --performance bbr       Set BBR congestion control and the fq qdisc when BBR
+                          is available
+  --performance balanced  Also raise tcp_max_syn_backlog and disable
+                          tcp_slow_start_after_idle
 
 Components (all enabled by default):
   --skip-modules       Do not write the modprobe blacklist
@@ -262,7 +272,6 @@ kernel.io_uring_disabled = 1
 vm.mmap_rnd_bits = 32
 vm.mmap_rnd_compat_bits = 16
 net.core.bpf_jit_harden = 2
-kernel.sysrq = 0
 dev.tty.ldisc_autoload = 0
 vm.unprivileged_userfaultfd = 0
 dev.tty.legacy_tiocsti = 0
@@ -283,13 +292,12 @@ net.ipv4.conf.all.log_martians = 1
 net.ipv4.conf.default.log_martians = 1
 net.ipv4.conf.all.rp_filter = 2
 net.ipv4.conf.default.rp_filter = 2
-net.ipv4.conf.all.arp_filter = 1
-net.ipv4.conf.default.arp_filter = 1
+# arp_filter is intentionally not set: it is for multihoming/source routing.
+# arp_ignore/arp_announce change ARP behaviour; see COMPATIBILITY.md.
 net.ipv4.conf.all.arp_ignore = 1
 net.ipv4.conf.all.arp_announce = 2
 net.ipv4.tcp_syncookies = 1
 net.ipv4.tcp_rfc1337 = 1
-net.ipv4.tcp_synack_retries = 2
 net.ipv6.conf.all.accept_redirects = 0
 net.ipv6.conf.default.accept_redirects = 0
 net.ipv6.conf.all.accept_source_route = 0
@@ -301,9 +309,14 @@ EOF
   if [[ "$PROFILE" == 'strict' ]]; then
     cat >>"$output" <<'EOF'
 
-# Strict-only settings. kexec_load_disabled is irreversible until reboot.
+# Strict-only settings.
+# kexec_load_disabled is irreversible until reboot.
+# Disabling SysRq removes emergency recovery shortcuts.
+# oops_limit=1 (like panic_on_oops=1) turns a kernel Oops into a panic and
+# panic=30 reboots after 30 seconds, trading crash diagnostics for recovery.
 kernel.kexec_load_disabled = 1
 kernel.perf_event_paranoid = 3
+kernel.sysrq = 0
 kernel.oops_limit = 1
 kernel.panic = 30
 EOF
@@ -322,17 +335,26 @@ EOF
 
 build_performance_candidate() {
   local output=$1
-  cat >"$output" <<'EOF'
-# Moriarty: performance tuning, deliberately separate from security policy.
+  : >"$output"
+  [[ "$PERFORMANCE" != 'none' ]] || return 0
+  if ! sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null | grep -qw bbr; then
+    warn 'BBR is unavailable (tcp_bbr could not be loaded); no performance settings will be applied.'
+    return 0
+  fi
+  if [[ "$PERFORMANCE" == 'balanced' ]]; then
+    cat >"$output" <<'EOF'
+# Moriarty: opt-in network tuning, deliberately separate from security policy.
 net.core.default_qdisc = fq
 net.ipv4.tcp_max_syn_backlog = 8192
 net.ipv4.tcp_slow_start_after_idle = 0
 EOF
-  if sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null | grep -qw bbr; then
-    printf '\nnet.ipv4.tcp_congestion_control = bbr\n' >>"$output"
   else
-    warn 'BBR is unavailable (tcp_bbr could not be loaded); leaving congestion control unchanged.'
+    cat >"$output" <<'EOF'
+# Moriarty: opt-in BBR profile, deliberately separate from security policy.
+net.core.default_qdisc = fq
+EOF
   fi
+  printf '\nnet.ipv4.tcp_congestion_control = bbr\n' >>"$output"
 }
 
 is_mandatory_sysctl() {
@@ -1374,10 +1396,10 @@ dry_run_plan() {
   ((SKIP_AVAHI)) && avahi=' (skipped by --skip-avahi)'
   ((SKIP_UFW)) && ufw=' (skipped by --skip-ufw)'
 
-  section "Moriarty $VERSION dry-run (profile: $PROFILE)"
+  section "Moriarty $VERSION dry-run (profile: $PROFILE, performance: $PERFORMANCE)"
   log 'The following components would be processed:'
   log "  [1/7] dependencies: dnscrypt-proxy + bind${dns}"
-  log '  [2/7] sysctl: apply and verify per-key hardening + performance profiles'
+  log "  [2/7] sysctl: apply and verify hardening; performance profile: $PERFORMANCE"
   log "  [3/7] modules: modprobe install /bin/false policy${modules}"
   log "  [4/7] NetworkManager: stable per-boot identity and profile DNS policy${network}${identity}"
   log "  [5/7] DNS: dnscrypt-proxy on 127.0.0.1:53, metadata check, resolver switch${dns}"
@@ -1401,6 +1423,9 @@ run_check() {
 
   report_section 'files'
   paths=(/etc/sysctl.d/99-moriarty-hardening.conf)
+  if [[ "$PERFORMANCE" != 'none' ]]; then
+    paths+=(/etc/sysctl.d/99-moriarty-performance.conf)
+  fi
   if ! ((SKIP_MODULES)); then
     paths+=(/etc/modprobe.d/99-moriarty-blacklist.conf)
   fi
@@ -1479,6 +1504,12 @@ main() {
         shift
         ;;
       --profile=*) PROFILE=${1#*=} ;;
+      --performance)
+        (($# >= 2)) || die '--performance requires an argument'
+        PERFORMANCE=$2
+        shift
+        ;;
+      --performance=*) PERFORMANCE=${1#*=} ;;
       --skip-modules) SKIP_MODULES=1 ;;
       --skip-network) SKIP_NETWORK=1 ;;
       --skip-identity) SKIP_IDENTITY=1 ;;
@@ -1502,6 +1533,10 @@ main() {
   case "$PROFILE" in
     balanced | strict) ;;
     *) die "invalid profile: $PROFILE (expected balanced or strict)" ;;
+  esac
+  case "$PERFORMANCE" in
+    none | balanced | bbr) ;;
+    *) die "invalid performance profile: $PERFORMANCE (expected none, balanced or bbr)" ;;
   esac
   if ((SKIP_NETWORK && FORCE_PROFILE_DNS)); then
     die '--skip-network and --force-profile-dns cannot be combined'
@@ -1586,7 +1621,9 @@ main() {
   # ensure_bbr_module can write /etc/modules-load.d, so the transaction starts
   # before it runs; otherwise a later failure would leave that file behind.
   CHANGES_STARTED=1
-  ensure_bbr_module || true
+  if [[ "$PERFORMANCE" != 'none' ]]; then
+    ensure_bbr_module || true
+  fi
   build_performance_candidate "$performance"
 
   capture_sysctl_state "$candidate" "$performance"
@@ -1615,12 +1652,23 @@ main() {
   report_line 'info' "version=$VERSION profile=$PROFILE kernel=$(uname -r)"
   report_line 'info' "backup=$BACKUP_DIR"
 
-  log '[2/7] Applying sysctl hardening and performance profiles'
+  log '[2/7] Applying sysctl hardening profile'
   apply_sysctl_profile "$candidate" /etc/sysctl.d/99-moriarty-hardening.conf 'hardening'
-  apply_performance_profile "$performance" /etc/sysctl.d/99-moriarty-performance.conf
-  load_and_verify_sysctl \
-    /etc/sysctl.d/99-moriarty-hardening.conf \
-    /etc/sysctl.d/99-moriarty-performance.conf
+  if [[ "$PERFORMANCE" == 'none' ]]; then
+    remove_managed_path /etc/sysctl.d/99-moriarty-performance.conf
+    remove_managed_path /etc/modules-load.d/99-moriarty-bbr.conf
+    ok 'performance profile disabled; qdisc, congestion control and TCP tuning left unchanged'
+    load_and_verify_sysctl /etc/sysctl.d/99-moriarty-hardening.conf
+  elif [[ -s "$performance" ]]; then
+    apply_performance_profile "$performance" /etc/sysctl.d/99-moriarty-performance.conf
+    load_and_verify_sysctl \
+      /etc/sysctl.d/99-moriarty-hardening.conf \
+      /etc/sysctl.d/99-moriarty-performance.conf
+  else
+    warn 'no performance settings were applicable; leaving congestion control unchanged'
+    remove_managed_path /etc/sysctl.d/99-moriarty-performance.conf
+    load_and_verify_sysctl /etc/sysctl.d/99-moriarty-hardening.conf
+  fi
 
   log '[3/7] Configuring module blacklist'
   if ((SKIP_MODULES)); then

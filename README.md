@@ -23,7 +23,7 @@ A single-command configuration profile: per-boot hardware identity, encrypted DN
 | # | Phase | Description |
 |:-:|-------|-------------|
 | 1 | **Dependencies** | Installs `dnscrypt-proxy` and `bind` (for `dig`) via pacman |
-| 2 | **Sysctl hardening** | 43 kernel/network tunables: hides kernel pointers and dmesg, ASLR, BPF and io_uring limits, redirect and martian controls, disabled SysRq, core dumps. Values already provided by the kernel or `systemd` (like `rp_filter=2` and `protected_{hardlinks,symlinks}`) are not repeated |
+| 2 | **Sysctl hardening** | 39 kernel/network tunables in `balanced` (44 in `strict`): hides kernel pointers and dmesg, ASLR, BPF and io_uring limits, redirect/source-route/martian controls, `rp_filter=2`, `protected_*`, `arp_ignore`/`arp_announce`, core dumps and IPv6 privacy. `arp_filter`, `tcp_synack_retries` and (in `balanced`) `kernel.sysrq=0` are not set. Performance tuning is opt-in via `--performance` and lives in a separate file |
 | 3 | **Module blacklist** | Disables 27 obscure protocols and filesystems (`dccp`, `sctp`, `x25`, `atm`, `hfs`, `cramfs`, `squashfs`...) through `install ... /bin/false`. Built-in modules and manual `insmod` are not covered; `squashfs` is included, so Live ISO / install media will not mount unless the module is available |
 | 4 | **Identity per boot** | NetworkManager derives MAC, DHCP client-id, DHCPv6 DUID and IPv6 interface-ID from one per-boot `stable-id`: identity is stable while a boot lasts and rotates after every reboot. No hostname is sent over DHCP and IPv6 privacy extensions are enabled |
 | 5 | **Encrypted DNS** | `dnscrypt-proxy` on `127.0.0.1:53`, DNSSEC- and no-log-required, DNS-filtering disabled. NM's own DNS is switched off so queries cannot leak through it |
@@ -36,14 +36,17 @@ A single-command configuration profile: per-boot hardware identity, encrypted DN
 ```text
 kernel.kptr_restrict = 2          kernel.dmesg_restrict = 1
 kernel.unprivileged_bpf_disabled = 2
-kernel.kexec_load_disabled = 1    kernel.sysrq = 0
 kernel.io_uring_disabled = 1      fs.suid_dumpable = 0
-kernel.oops_limit = 1             kernel.panic = 30
 fs.protected_fifos = 2           fs.protected_regular = 2
 net.ipv4.conf.all.log_martians = 1
 net.ipv4.conf.all.arp_ignore = 1   net.ipv4.conf.all.arp_announce = 2
 net.ipv6.conf.all.use_tempaddr = 2
 ```
+
+`strict` adds `kernel.kexec_load_disabled = 1`, `kernel.perf_event_paranoid = 3`,
+`kernel.sysrq = 0`, `kernel.oops_limit = 1` and `kernel.panic = 30`. The last two
+turn a kernel Oops into a reboot after 30 seconds; see
+[`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md).
 
 Full list in `moriarty.sh`.
 
@@ -93,7 +96,10 @@ sudo ./moriarty-restore.sh /root/moriarty-backup.<timestamp>
 | Option | Description |
 |--------|-------------|
 | `--profile balanced` | Default: strong hardening with live-media compatibility |
-| `--profile strict` | Adds kexec/panic hardening and blocks `squashfs`/`udf` |
+| `--profile strict` | Adds kexec/panic hardening, disables SysRq, and blocks `squashfs`/`udf` |
+| `--performance none` | Default: no qdisc, congestion-control or TCP tuning; removes previous Moriarty tuning files |
+| `--performance bbr` | Opt-in: BBR congestion control plus `fq` when BBR is available |
+| `--performance balanced` | Opt-in: BBR/`fq` plus `tcp_max_syn_backlog=8192` and `tcp_slow_start_after_idle=0` |
 | `--skip-modules` | Do not write the modprobe blacklist |
 | `--skip-network` | Do not modify NetworkManager at all. With DNS active, the run stops before changing the resolver unless `main.dns=none` is already effective |
 | `--skip-identity` | Do not change NetworkManager MAC/DHCP/IPv6 identity (defaults and profile fields); DNS policy still applies |
