@@ -557,6 +557,21 @@ else
   fail 'check fails when a managed file is missing'
 fi
 
+# printk console_loglevel lowered by loglevel=0/Plymouth is acceptable.
+printk_ok() {
+  bash -c '
+    source "$1/moriarty.sh"
+    trap - EXIT
+    expected_matches kernel.printk "3 3 3 3" "$2"
+  ' _ "$PROG_DIR" "$1"
+}
+if printk_ok '0 3 3 3' && printk_ok '3 3 3 3' &&
+  ! printk_ok '3 4 3 3' && ! printk_ok '7 3 3 3'; then
+  pass 'printk accepts lower console_loglevel, rejects other drift'
+else
+  fail 'printk accepts lower console_loglevel, rejects other drift'
+fi
+
 # load_and_verify_sysctl must not attribute foreign --system errors to Moriarty.
 if grep -Fq 'grep -Fq -- "$(basename "$path")"' "$PROG_DIR/moriarty.sh"; then
   fail 'sysctl load does not attribute errors by basename grep'
