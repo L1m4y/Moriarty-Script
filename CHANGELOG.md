@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.4.12
+
+### Fixed
+- Centralized logging, command execution, temporary-file cleanup and the
+  NetworkManager, sysctl and systemd restore operations in `lib/common.sh`.
+- Moved the managed-path allow-list into `lib/restore-policy.sh` and validate
+  paths during backup creation, preventing backups that standalone restore
+  would later reject.
+- Removed obsolete legacy path identifiers and renamed the NetworkManager
+  identity restore helper consistently across both entry points.
+- Added regression coverage for managed-path validation and included the new
+  shared library in syntax, ShellCheck and formatting checks.
+
+
 ## 2.4.11
 
 ### Fixed

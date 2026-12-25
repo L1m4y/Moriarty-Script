@@ -57,11 +57,20 @@ if bash -c '
     restore_networkmanager_identity_field_allowed connection.stable-id &&
     ! restore_networkmanager_identity_field_allowed connection.autoconnect &&
     restore_systemd_unit_allowed dnscrypt-proxy.service &&
-    ! restore_systemd_unit_allowed sshd.service
+    ! restore_systemd_unit_allowed sshd.service &&
+    allowed_path /etc/resolv.conf &&
+    ! allowed_path /etc/ssh/sshd_config
 ' _ "$PROG_DIR"; then
   pass 'shared restore policy accepts managed values and rejects unknown values'
 else
   fail 'shared restore policy accepts managed values and rejects unknown values'
+fi
+
+# Backup creation must reject unmanaged paths before creating a manifest entry.
+if assert_exit 1 bash -c 'source "$1/moriarty.sh"; DRY_RUN=1; backup_path /etc/ssh/sshd_config' _ "$PROG_DIR"; then
+  pass 'backup_path rejects unmanaged paths before creating a backup'
+else
+  fail 'backup_path rejects unmanaged paths before creating a backup'
 fi
 
 # Apply and restore entry points must report the same release version.

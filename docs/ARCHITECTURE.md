@@ -43,6 +43,12 @@ values, which is the reliable option for profiles that already exist.
 - Runtime sysctl, systemd unit state, and NM profile state are stored separately.
 - Restoring validates all payload hashes and parent paths before modifying files.
 
+Both entry points source `lib/common.sh` for logging, command execution,
+temporary-file cleanup and shared NetworkManager/sysctl/systemd restore
+operations. `lib/restore-policy.sh` owns the managed-path allow-list and the
+value allow-lists used by rollback and standalone restore. `backup_path`
+checks the managed-path policy before creating a manifest entry.
+
 ## Failure behavior
 
 `main` sets `CHANGES_STARTED=1` after the backup is prepared. If a phase fails and
