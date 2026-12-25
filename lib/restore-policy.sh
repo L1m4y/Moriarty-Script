@@ -53,3 +53,29 @@ restore_systemd_unit_allowed() {
     *) return 1 ;;
   esac
 }
+
+allowed_path() {
+  case "${1:-}" in
+    /etc/sysctl.d/99-moriarty-hardening.conf | \
+      /etc/sysctl.d/99-moriarty-performance.conf | \
+      /etc/sysctl.d/99-hardening.conf | \
+      /etc/sysctl.d/99-performance.conf | \
+      /etc/modprobe.d/99-moriarty-blacklist.conf | \
+      /etc/modprobe.d/blacklist-obscure.conf | \
+      /etc/modules-load.d/99-moriarty-bbr.conf | \
+      /etc/systemd/network/10-moriarty-random-mac.link | \
+      /etc/systemd/network/11-moriarty-random-mac-wifi.link | \
+      /etc/NetworkManager/conf.d/00-moriarty-identity.conf | \
+      /etc/NetworkManager/conf.d/00-mac-ip-randomize.conf | \
+      /etc/NetworkManager/conf.d/90-dns-none.conf | \
+      /etc/dnscrypt-proxy/dnscrypt-proxy.toml | \
+      /etc/resolv.conf | \
+      /etc/systemd/resolved.conf.d/99-moriarty-dns.conf | \
+      /etc/systemd/resolved.conf.d/moriarty-dns.conf | \
+      /etc/avahi/avahi-daemon.conf | \
+      /etc/ufw/sysctl.conf)
+      return 0
+      ;;
+    *) return 1 ;;
+  esac
+}

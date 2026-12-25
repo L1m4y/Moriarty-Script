@@ -16,11 +16,11 @@ jobs:
       - name: Install shellcheck
         run: sudo apt-get update && sudo apt-get install -y shellcheck
       - name: Static analysis
-        run: shellcheck -S warning moriarty.sh moriarty-restore.sh lib/restore-policy.sh
+        run: shellcheck -S warning moriarty.sh moriarty-restore.sh lib/restore-policy.sh lib/common.sh
       - name: Syntax check
         run: |
           bash -n moriarty.sh
           bash -n moriarty-restore.sh
-          bash -n lib/restore-policy.sh
+          bash -n lib/restore-policy.sh && bash -n lib/common.sh
       - name: Dry run
         run: bash moriarty.sh --dry-run --yes --no-color

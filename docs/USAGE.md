@@ -27,7 +27,7 @@ sudo bash moriarty.sh --yes --profile balanced
 | avahi | `disable-publishing=yes` in `/etc/avahi/avahi-daemon.conf` |
 | UFW | `net/ipv4/conf/*/rp_filter` and `log_martians` in `/etc/ufw/sysctl.conf` |
 
-Old `garbato-*` and earlier Moriarty filenames are removed after being backed up.
+Legacy filenames from previous Moriarty releases are removed after being backed up.
 
 ## Audit mode
 
