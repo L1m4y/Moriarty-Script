@@ -845,6 +845,15 @@ network_guard_root="$WORK_DIR/network-guard-root"
 mkdir -p "$network_guard_bin" "$network_guard_root"
 cat >"$network_guard_bin/systemctl" <<'MOCK'
 #!/usr/bin/env bash
+if [[ "${1:-}" == list-units ]]; then
+  case "${FAKE_ACTIVE_UNIT:-}" in
+    dhcpcd@*.service | netctl@*.service | netctl-auto@*.service)
+      echo "$FAKE_ACTIVE_UNIT"
+      exit 0
+      ;;
+  esac
+  exit 0
+fi
 if [[ "${1:-}" == is-active && "${2:-}" == --quiet ]]; then
   [[ "${3:-}" == "${FAKE_ACTIVE_UNIT:-}" ]] && exit 0
   if [[ "${3:-}" == NetworkManager.service && "${FAKE_NM_ACTIVE:-0}" == 1 ]]; then exit 0; fi
@@ -862,6 +871,11 @@ if FAKE_ACTIVE_UNIT=dhcpcd.service PATH="$network_guard_bin:$PATH" bash -c '
 ' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
   fail 'DNS takeover rejects active dhcpcd'
 else pass 'DNS takeover rejects active dhcpcd'; fi
+if FAKE_ACTIVE_UNIT=dhcpcd@enp9s0.service PATH="$network_guard_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=1; require_supported_dns_manager
+' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
+  fail 'DNS takeover rejects an active dhcpcd instance'
+else pass 'DNS takeover rejects an active dhcpcd instance'; fi
 if FAKE_ACTIVE_UNIT=connman.service PATH="$network_guard_bin:$PATH" bash -c '
   source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=1; require_supported_dns_manager
 ' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
@@ -880,6 +894,18 @@ if FAKE_ACTIVE_UNIT=iwd.service PATH="$network_guard_bin:$PATH" bash -c '
 ' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
   pass 'iwd remains compatible when used without built-in network configuration'
 else fail 'iwd remains compatible when used without built-in network configuration'; fi
+printf '[General] # section comment\\nEnableNetworkConfiguration = TRUE # iwd owns DHCP and DNS\\n' >"$network_guard_root/etc/iwd/main.conf"
+if FAKE_ACTIVE_UNIT=iwd.service PATH="$network_guard_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=1; require_supported_dns_manager
+' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
+  fail 'iwd parser handles section comments and case-insensitive true'
+else pass 'iwd parser handles section comments and case-insensitive true'; fi
+printf '[General]\\nEnableNetworkConfiguration=true\\nEnableNetworkConfiguration=false\\n' >"$network_guard_root/etc/iwd/main.conf"
+if FAKE_ACTIVE_UNIT=iwd.service PATH="$network_guard_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=1; require_supported_dns_manager
+' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
+  pass 'iwd parser honors the last network-configuration setting'
+else fail 'iwd parser honors the last network-configuration setting'; fi
 if PATH="$network_guard_bin:$PATH" bash -c '
   source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=0; require_supported_dns_manager
 ' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
