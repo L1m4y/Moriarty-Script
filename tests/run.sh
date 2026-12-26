@@ -1131,7 +1131,7 @@ else
 fi
 
 if [[ "$(cat "$restore_root/etc/dnscrypt-proxy/dnscrypt-proxy.toml")" == 'original-dnscrypt-config' &&
-  "$(stat -c '%a' "$restore_root/etc/dnscrypt-proxy")" == '755' ]]; then
+"$(stat -c '%a' "$restore_root/etc/dnscrypt-proxy")" == '755' ]]; then
   pass 'restore creates missing parent directories with the expected mode'
 else
   fail 'restore creates missing parent directories with the expected mode'
