@@ -870,8 +870,7 @@ chmod 0700 "$lock_backup"
 if (
   exec 8>"$lock_root/run/lock/moriarty.lock"
   flock -n 8
-  if MORIARTY_ROOT="$lock_root" "$PROG_DIR/moriarty-restore.sh" --yes "$lock_backup" \
-    >"$WORK_DIR/restore-locked.out" 2>&1; then
+  if MORIARTY_ROOT="$lock_root" "$PROG_DIR/moriarty-restore.sh" --yes "$lock_backup" >"$WORK_DIR/restore-locked.out" 2>&1; then
     exit 1
   fi
   grep -q 'another Moriarty process' "$WORK_DIR/restore-locked.out" &&
