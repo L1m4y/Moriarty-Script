@@ -1057,11 +1057,14 @@ chmod 0700 "$restore_backup"
 mkdir -p \
   "$restore_backup/etc/avahi" \
   "$restore_backup/etc/NetworkManager/conf.d" \
+  "$restore_backup/etc/dnscrypt-proxy" \
   "$restore_root/etc/avahi" \
   "$restore_root/etc/NetworkManager/conf.d" \
   "$restore_root/etc/sysctl.d"
 printf 'original-avahi\n' >"$restore_backup/etc/avahi/avahi-daemon.conf"
 chmod 0644 "$restore_backup/etc/avahi/avahi-daemon.conf"
+printf 'original-dnscrypt-config\n' >"$restore_backup/etc/dnscrypt-proxy/dnscrypt-proxy.toml"
+chmod 0600 "$restore_backup/etc/dnscrypt-proxy/dnscrypt-proxy.toml"
 ln -s /run/systemd/resolve/stub-resolv.conf "$restore_backup/etc/resolv.conf"
 printf 'changed-by-moriarty\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
 chmod 0600 "$restore_root/etc/avahi/avahi-daemon.conf"
@@ -1073,6 +1076,8 @@ printf '# created by test\n' >"$restore_root/etc/sysctl.d/99-moriarty-hardening.
   printf '# moriarty-manifest-v2\n'
   printf 'modified\t/etc/avahi/avahi-daemon.conf\t%s\n' \
     "$(sha256sum "$restore_backup/etc/avahi/avahi-daemon.conf" | awk '{print $1}')"
+  printf 'modified\t/etc/dnscrypt-proxy/dnscrypt-proxy.toml\t%s\n' \
+    "$(sha256sum "$restore_backup/etc/dnscrypt-proxy/dnscrypt-proxy.toml" | awk '{print $1}')"
   printf 'modified\t/etc/resolv.conf\tlink:%s\n' \
     "$(printf '/run/systemd/resolve/stub-resolv.conf' | base64 -w0)"
   printf 'created\t/etc/NetworkManager/conf.d/90-dns-none.conf\t-\n'
@@ -1119,6 +1124,13 @@ if [[ "$(stat -c '%a' "$restore_root/etc/avahi")" == '710' ]]; then
   pass 'restore preserves permissions on existing parent directories'
 else
   fail 'restore preserves permissions on existing parent directories'
+fi
+
+if [[ "$(cat "$restore_root/etc/dnscrypt-proxy/dnscrypt-proxy.toml")" == 'original-dnscrypt-config' &&
+  "$(stat -c '%a' "$restore_root/etc/dnscrypt-proxy")" == '755' ]]; then
+  pass 'restore creates missing parent directories with the expected mode'
+else
+  fail 'restore creates missing parent directories with the expected mode'
 fi
 if [[ -L "$restore_root/etc/resolv.conf" &&
   "$(readlink "$restore_root/etc/resolv.conf")" == '/run/systemd/resolve/stub-resolv.conf' ]]; then
