@@ -1084,7 +1084,7 @@ printf '# created by test\n' >"$restore_root/etc/sysctl.d/99-moriarty-hardening.
   printf 'modified\t/etc/dnscrypt-proxy/dnscrypt-proxy.toml\t%s\n' \
     "$(sha256sum "$restore_backup/etc/dnscrypt-proxy/dnscrypt-proxy.toml" | awk '{print $1}')"
   printf 'modified\t/etc/resolv.conf\tlink:%s\n' \
-    "$(printf '/run/systemd/resolve/stub-resolv.conf' | base64 -w0)"
+    "$(printf '%s\n' '/run/systemd/resolve/stub-resolv.conf' | base64 -w0)"
   printf 'created\t/etc/NetworkManager/conf.d/90-dns-none.conf\t-\n'
   printf 'created\t/etc/sysctl.d/99-moriarty-hardening.conf\t-\n'
 } >"$restore_backup/MANIFEST"
