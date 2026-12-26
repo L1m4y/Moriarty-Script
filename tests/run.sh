@@ -857,7 +857,7 @@ pass 'restore list exits 0'
 
 if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
   log 'Not root; skipping backup ownership and permission tests.'
-  printf '\\n%d passed, %d failed\\n' "$PASS" "$FAIL"
+  printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
   [[ "$FAIL" -eq 0 ]]
   exit
 fi
