@@ -61,11 +61,12 @@ EOF
 }
 
 valid_base64_field() {
-  local encoded=$1 decoded
+  local encoded=$1 roundtrip
   [[ "$encoded" =~ ^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$ ]] ||
     return 1
-  decoded=$(printf '%s' "$encoded" | base64 -d 2>/dev/null) || return 1
-  [[ "$(printf '%s' "$decoded" | base64 -w0)" == "$encoded" ]]
+  roundtrip=$(printf '%s' "$encoded" | base64 -d 2>/dev/null | base64 -w0) ||
+    return 1
+  [[ "$roundtrip" == "$encoded" ]]
 }
 
 validate_auxiliary_snapshots() {
