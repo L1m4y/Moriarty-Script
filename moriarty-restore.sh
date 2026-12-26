@@ -155,7 +155,7 @@ validate_auxiliary_snapshots() {
         die "duplicate systemd unit snapshot: $unit"
       seen_units["$unit"]=1
       case "$enabled" in
-        enabled | enabled-runtime | linked | linked-runtime | masked | masked-runtime | static | indirect | disabled | disabled-runtime | generated | transient | alias | bad | not-found) ;;
+        enabled | enabled-runtime | linked | linked-runtime | masked | masked-runtime | static | indirect | disabled | disabled-runtime | generated | transient | alias | not-found) ;;
         *) die "invalid systemd enable state '$enabled' for $unit" ;;
       esac
       case "$active" in
