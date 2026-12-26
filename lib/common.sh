@@ -53,7 +53,7 @@ restore_valid_base64_field() {
 
 # Validate both NetworkManager snapshots before either one is replayed.
 validate_networkmanager_snapshots() {
-  local file uuid dns4 ignore4 dns6 ignore6 encoded decoded_value field row_key
+  local file uuid dns4 ignore4 dns6 ignore6 method4 method6 eap encoded decoded_value field row_key
   local -A seen_profiles=() seen_identity=()
   file="$BACKUP_DIR/networkmanager-profiles.tsv"
   if [[ -f "$file" ]]; then
@@ -61,7 +61,7 @@ validate_networkmanager_snapshots() {
       warn 'malformed NetworkManager profile snapshot: expected 8 fields'
       return 1
     }
-    while IFS='|' read -r uuid dns4 ignore4 dns6 ignore6 _ _ _ ||
+    while IFS='|' read -r uuid dns4 ignore4 dns6 ignore6 method4 method6 eap ||
       [[ -n "${uuid:-}${dns4:-}${ignore4:-}${dns6:-}${ignore6:-}" ]]; do
       if [[ -z "${uuid:-}" ]] || [[ ! "$uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
         warn 'invalid UUID in NetworkManager profile snapshot'
@@ -72,7 +72,7 @@ validate_networkmanager_snapshots() {
         return 1
       fi
       seen_profiles["$uuid"]=1
-      for encoded in "$dns4" "$ignore4" "$dns6" "$ignore6"; do
+      for encoded in "$dns4" "$ignore4" "$dns6" "$ignore6" "$method4" "$method6" "$eap"; do
         if ! restore_valid_base64_field "$encoded"; then
           warn "invalid base64 value in NetworkManager profile snapshot for $uuid"
           return 1

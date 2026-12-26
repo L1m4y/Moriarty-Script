@@ -943,6 +943,19 @@ if PATH="$capture_bin:$PATH" bash -c '
 else
   fail 'NetworkManager snapshots are private, validated and atomically published'
 fi
+# Malformed data in unused NetworkManager profile fields must still be rejected.
+extra_profile_backup="$WORK_DIR/networkmanager-extra-profile"
+mkdir -p "$extra_profile_backup"
+printf '%s\n' '11111111-1111-1111-1111-111111111111|OQ==|bm8=||bm8=|YXV0bw==|YXV0bw==|%%%' \
+  >"$extra_profile_backup/networkmanager-profiles.tsv"
+if bash -c '
+  source "$1/moriarty.sh"; trap - EXIT; BACKUP_DIR="$2"; validate_networkmanager_snapshots
+' _ "$PROG_DIR" "$extra_profile_backup" >/dev/null 2>&1; then
+  fail 'NetworkManager validator rejects malformed extra profile fields'
+else
+  pass 'NetworkManager validator rejects malformed extra profile fields'
+fi
+
 capture_failed="$WORK_DIR/capture-failed"
 mkdir -p "$capture_failed"
 if FAKE_NM_LIST_FAIL=1 PATH="$capture_bin:$PATH" bash -c '
