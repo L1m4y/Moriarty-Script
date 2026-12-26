@@ -60,15 +60,6 @@ selected.
 EOF
 }
 
-valid_base64_field() {
-  local encoded=$1 roundtrip
-  [[ "$encoded" =~ ^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$ ]] ||
-    return 1
-  roundtrip=$(printf '%s' "$encoded" | base64 -d 2>/dev/null | base64 -w0) ||
-    return 1
-  [[ "$roundtrip" == "$encoded" ]]
-}
-
 validate_auxiliary_snapshots() {
   local file key unit enabled active fragment_b64 current_enabled tab decoded_value encoded
   local -A seen_sysctl=() seen_units=()
@@ -88,7 +79,7 @@ validate_auxiliary_snapshots() {
       [[ -z ${seen_sysctl[$key]:-} ]] ||
         die "duplicate runtime sysctl snapshot: $key"
       seen_sysctl["$key"]=1
-      valid_base64_field "$encoded" ||
+      restore_valid_base64_field "$encoded" ||
         die "invalid sysctl snapshot for $key"
       decoded_value=$(printf '%s' "$encoded" | base64 -d 2>/dev/null) ||
         die "invalid sysctl snapshot for $key"
@@ -123,7 +114,7 @@ validate_auxiliary_snapshots() {
             [[ "$current_enabled" == "$enabled" ]] ||
               die "legacy linked systemd state for $unit cannot be restored without its source path"
           else
-            valid_base64_field "$fragment_b64" ||
+            restore_valid_base64_field "$fragment_b64" ||
               die "invalid linked systemd unit path for $unit"
             decoded_value=$(printf '%s' "$fragment_b64" | base64 -d 2>/dev/null) ||
               die "invalid linked systemd unit path for $unit"
