@@ -73,7 +73,7 @@ validate_auxiliary_snapshots() {
   local file uuid field encoded dns4 ignore4 dns6 ignore6
   local key unit enabled active tab row_key decoded_value
   local -A seen_profiles=() seen_identity=() seen_sysctl=() seen_units=()
-  tab=$(printf '\\011')
+  tab=$(printf '\011')
 
   file="$BACKUP_DIR/networkmanager-profiles.tsv"
   if [[ -f "$file" ]]; then
