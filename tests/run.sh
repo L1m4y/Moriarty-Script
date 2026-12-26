@@ -862,13 +862,10 @@ if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
   exit
 fi
 
-# A held apply/restore lock must be detected before the backup manifest is read.
-lock_root=$(mktemp -d "$WORK_DIR/restore-lock-root.XXXXXX")
-mkdir -p "$lock_root/root" "$lock_root/run/lock"
-lock_backup=$(mktemp -d "$lock_root/root/moriarty-backup.LOCK.XXXXXX")
-chmod 0700 "$lock_backup"
+# A held apply/restore lock must be detected before backup discovery or validation.
+mkdir -p /run/lock
 lock_ready="$WORK_DIR/restore-lock.ready"
-flock -n "$lock_root/run/lock/moriarty.lock" bash -c "touch '$lock_ready'; sleep 2" &
+flock -n /run/lock/moriarty.lock bash -c "touch '$lock_ready'; sleep 2" &
 lock_pid=$!
 for ((attempt = 0; attempt < 100; attempt++)); do
   [[ -e "$lock_ready" ]] && break
@@ -876,7 +873,7 @@ for ((attempt = 0; attempt < 100; attempt++)); do
 done
 restore_status=0
 if [[ -e "$lock_ready" ]]; then
-  MORIARTY_ROOT="$lock_root" "$PROG_DIR/moriarty-restore.sh" --yes >"$WORK_DIR/restore-locked.out" 2>&1 ||
+  "$PROG_DIR/moriarty-restore.sh" --yes >"$WORK_DIR/restore-locked.out" 2>&1 ||
     restore_status=$?
 else
   restore_status=1
@@ -884,13 +881,13 @@ fi
 wait "$lock_pid" || true
 if ((restore_status != 0)) &&
   grep -q 'another Moriarty process' "$WORK_DIR/restore-locked.out" &&
-  ! grep -q 'MANIFEST is missing' "$WORK_DIR/restore-locked.out"; then
+  ! grep -q 'no valid backup directory found' "$WORK_DIR/restore-locked.out"; then
   pass 'restore acquires the lock before inspecting backup metadata'
 else
   fail 'restore acquires the lock before inspecting backup metadata'
+  log "lock_ready=$([[ -e "$lock_ready" ]] && printf yes || printf no) restore_status=$restore_status"
   cat "$WORK_DIR/restore-locked.out" >&2
 fi
-rm -rf -- "$lock_root"
 
 # Set up a synthetic, valid v2 backup.
 backup=$(mktemp -d /root/moriarty-backup.TEST.XXXXXX)
