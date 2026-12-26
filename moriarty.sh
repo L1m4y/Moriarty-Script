@@ -1938,6 +1938,8 @@ main() {
     if ! ((SKIP_IDENTITY)) && ((FORCE_PROFILE_IDENTITY)); then
       capture_networkmanager_identity
     fi
+    validate_networkmanager_snapshots ||
+      die 'captured NetworkManager snapshots failed validation; refusing to continue'
   fi
 
   log '[1/7] Dependencies'

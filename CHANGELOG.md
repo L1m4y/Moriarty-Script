@@ -13,8 +13,9 @@
   remains a startup fallback even when stale.
 - Refuse DNS takeover when competing network managers are active, including
   systemd-networkd, dhcpcd/netctl instances, ConnMan and iwd's built-in network configuration.
-- Validate both NetworkManager snapshots before either rollback helper replays
-  them; malformed or truncated state can no longer partially modify profiles.
+- Validate captured NetworkManager snapshots before apply begins and again before
+  either rollback helper replays them; malformed or truncated state cannot
+  partially modify profiles.
 - Write NetworkManager snapshots to private temporary files and atomically
   publish them only after capture completes.
 - Skip systemd operations for units recorded as not-found, avoiding false
