@@ -1176,8 +1176,8 @@ fi
 
 # Invalid systemd states and incomplete NetworkManager rows must be rejected
 # before any managed file is modified.
-printf 'must-remain-unchanged\\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
-printf 'dnscrypt-proxy.service\\tenabled\\tbogus\\n' >"$invalid_state_backup/systemd-units.tsv"
+printf 'must-remain-unchanged\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
+printf 'dnscrypt-proxy.service\tenabled\tbogus\n' >"$invalid_state_backup/systemd-units.tsv"
 chmod 0600 "$invalid_state_backup/systemd-units.tsv"
 if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" \
   "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" \
@@ -1194,10 +1194,10 @@ else
 fi
 
 rm -f "$invalid_state_backup/systemd-units.tsv"
-printf '%s|%s|%s|%s\\n' "$uuid" "$(printf '9.9.9.9' | base64 -w0)" "$(printf 'no' | base64 -w0)" "$(printf '' | base64 -w0)" \
+printf '%s|%s|%s|%s\n' "$uuid" "$(printf '9.9.9.9' | base64 -w0)" "$(printf 'no' | base64 -w0)" "$(printf '' | base64 -w0)" \
   >"$invalid_state_backup/networkmanager-profiles.tsv"
 chmod 0600 "$invalid_state_backup/networkmanager-profiles.tsv"
-printf 'must-remain-unchanged\\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
+printf 'must-remain-unchanged\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
 if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" \
   "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" \
   >"$WORK_DIR/restore-incomplete-profile.out" 2>&1; then
