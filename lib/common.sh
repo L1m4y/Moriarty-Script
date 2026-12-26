@@ -370,10 +370,6 @@ restore_systemd_states() {
         warn "could not runtime-mask $unit"
         status=1
       } ;;
-      not-found) run systemctl disable "$unit" || {
-        warn "could not disable missing $unit"
-        status=1
-      } ;;
       static | indirect | generated | transient | alias | linked | linked-runtime | '') ;;
       *)
         warn "unrecognized enable state '$enabled' for $unit; leaving it unchanged"
