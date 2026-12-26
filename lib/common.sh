@@ -159,7 +159,7 @@ restore_sysctl_runtime() {
 
 restore_systemd_states() {
   local file="$BACKUP_DIR/systemd-units.tsv"
-  local unit enabled active current_enabled status=0
+  local unit enabled active fragment_b64 fragment_path current_enabled status=0
   [[ -f "$file" ]] || {
     warn 'No systemd service-state snapshot; service states cannot be restored exactly.'
     return 0
@@ -168,7 +168,7 @@ restore_systemd_states() {
     warn 'systemctl is unavailable; skipping unit-state restoration.'
     return 1
   }
-  while IFS=$'\t' read -r unit enabled active || [[ -n "${unit:-}${enabled:-}${active:-}" ]]; do
+  while IFS=$'\t' read -r unit enabled active fragment_b64 || [[ -n "${unit:-}${enabled:-}${active:-}${fragment_b64:-}" ]]; do
     [[ -n "$unit" ]] || continue
     if ! restore_systemd_unit_allowed "$unit"; then
       warn "unexpected systemd unit in backup: $unit"
@@ -188,6 +188,52 @@ restore_systemd_states() {
           status=1
           continue
         }
+        ;;
+    esac
+    case "$enabled" in
+      linked | linked-runtime)
+        if [[ -z "$fragment_b64" ]]; then
+          warn "cannot restore linked state for $unit; the backup has no source path"
+          status=1
+          continue
+        fi
+        fragment_path=$(printf '%s' "$fragment_b64" | base64 -d 2>/dev/null) || {
+          warn "could not decode linked unit path for $unit"
+          status=1
+          continue
+        }
+        if [[ "$fragment_path" != /* || ! -f "$fragment_path" ]]; then
+          warn "linked unit source path is unavailable for $unit"
+          status=1
+          continue
+        fi
+        current_enabled=$(systemctl is-enabled "$unit" 2>/dev/null || true)
+        case "$current_enabled" in
+          enabled | enabled-runtime | linked | linked-runtime)
+            run systemctl disable "$unit" || {
+              warn "could not clear existing enablement for linked unit $unit"
+              status=1
+              continue
+            }
+            run systemctl disable --runtime "$unit" || {
+              warn "could not clear runtime enablement for linked unit $unit"
+              status=1
+              continue
+            }
+            ;;
+        esac
+        if [[ "$enabled" == linked-runtime ]]; then
+          run systemctl link --runtime "$fragment_path" || {
+            warn "could not restore runtime link for $unit"
+            status=1
+          }
+        else
+          run systemctl link "$fragment_path" || {
+            warn "could not restore link for $unit"
+            status=1
+          }
+        fi
+        continue
         ;;
     esac
     case "$enabled" in
@@ -237,7 +283,7 @@ restore_systemd_states() {
     esac
   done <"$file"
 
-  while IFS=$'\t' read -r unit enabled active || [[ -n "${unit:-}${enabled:-}${active:-}" ]]; do
+  while IFS=$'\t' read -r unit enabled active fragment_b64 || [[ -n "${unit:-}${enabled:-}${active:-}${fragment_b64:-}" ]]; do
     [[ -n "$unit" ]] || continue
     restore_systemd_unit_allowed "$unit" || continue
     case "$active" in
