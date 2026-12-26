@@ -82,7 +82,7 @@ validate_auxiliary_snapshots() {
     while IFS='|' read -r uuid dns4 ignore4 dns6 ignore6 _ _ _ ||
       [[ -n "${uuid:-}${dns4:-}${ignore4:-}${dns6:-}${ignore6:-}" ]]; do
       [[ -n "${uuid:-}" ]] || die "empty UUID in NetworkManager profile snapshot"
-      [[ "$uuid" =~ ^[0-9a-fA-F-]{36}$ ]] ||
+      [[ "$uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] ||
         die "invalid UUID in NetworkManager profile snapshot: $uuid"
       [[ -z ${seen_profiles[$uuid]:-} ]] ||
         die "duplicate NetworkManager profile snapshot: $uuid"
@@ -109,7 +109,7 @@ validate_auxiliary_snapshots() {
     while IFS='|' read -r uuid field encoded ||
       [[ -n "${uuid:-}${field:-}${encoded:-}" ]]; do
       [[ -n "${uuid:-}" ]] || die "empty UUID in NetworkManager identity snapshot"
-      [[ "$uuid" =~ ^[0-9a-fA-F-]{36}$ ]] ||
+      [[ "$uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] ||
         die "invalid UUID in NetworkManager identity snapshot: $uuid"
       restore_networkmanager_identity_field_allowed "$field" ||
         die "unexpected NetworkManager field in identity backup: $field"
