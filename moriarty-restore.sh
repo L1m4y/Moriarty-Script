@@ -72,7 +72,7 @@ validate_auxiliary_snapshots() {
   local file uuid field encoded dns4 ignore4 dns6 ignore6
   local key unit enabled active tab row_key
   local -A seen_profiles=() seen_identity=() seen_sysctl=() seen_units=()
-  tab=$(printf '\\011')
+  tab=$(printf '\011')
 
   file="$BACKUP_DIR/networkmanager-profiles.tsv"
   if [[ -f "$file" ]]; then
@@ -113,7 +113,7 @@ validate_auxiliary_snapshots() {
 
   file="$BACKUP_DIR/sysctl-runtime.tsv"
   if [[ -f "$file" ]]; then
-    awk -F '\\t' 'NF != 2 { bad=1 } END { exit bad }' "$file" ||
+    awk -F '\t' 'NF != 2 { bad=1 } END { exit bad }' "$file" ||
       die "malformed runtime sysctl snapshot: expected 2 fields"
     while IFS="$tab" read -r key encoded; do
       [[ -n "${key:-}" ]] || continue
