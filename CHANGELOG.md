@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.4.13
+
+### Fixed
+- Restore validates auxiliary snapshot structure and values before changing managed files, including duplicate records, NetworkManager DNS policies, canonical UUIDs and systemd states.
+- Manifest and runtime snapshot readers process a final record without a trailing newline; restore applies the validated manifest copy rather than reopening the original.
+- Symlink checksums are compared against the exact backup encoding, preserving trailing newline bytes.
+- Existing parent-directory permissions are preserved, while missing restore parents are created with the intended mode.
+- Systemd restoration handles persistent/runtime masks and active masked units, and records linked-unit source paths so linked and linked-runtime states can be restored.
+- Added regression coverage for malformed snapshots, directory modes, symlink checksum ambiguity, unterminated records and systemd state transitions.
+
 ## 2.4.12
 
 ### Fixed

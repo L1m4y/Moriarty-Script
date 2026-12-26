@@ -13,7 +13,7 @@ PROG=${0##*/}
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=lib/restore-policy.sh
 source "$SCRIPT_DIR/lib/restore-policy.sh"
-VERSION='2.4.12'
+VERSION='2.4.13'
 
 PROFILE='balanced'
 PERFORMANCE='none'
@@ -1428,7 +1428,7 @@ EOF
 }
 
 capture_service_state() {
-  local unit enabled active
+  local unit enabled active fragment_path fragment_b64
   local -a units=(
     dnscrypt-proxy.service dnscrypt-proxy.socket
     NetworkManager.service systemd-resolved.service avahi-daemon.service
@@ -1440,7 +1440,17 @@ capture_service_state() {
     active=$(systemctl is-active "$unit" 2>/dev/null || true)
     [[ -n "$enabled" ]] || enabled=not-found
     [[ -n "$active" ]] || active=inactive
-    printf '%s\t%s\t%s\n' "$unit" "$enabled" "$active" >>"$BACKUP_DIR/systemd-units.tsv"
+    fragment_b64=
+    case "$enabled" in
+      linked | linked-runtime)
+        fragment_path=$(systemctl show --property=FragmentPath --value "$unit" 2>/dev/null || true)
+        [[ "$fragment_path" == /* && -f "$fragment_path" ]] ||
+          die "cannot snapshot the source path for linked systemd unit $unit"
+        fragment_b64=$(printf '%s' "$fragment_path" | base64 -w0)
+        ;;
+    esac
+    printf '%s\t%s\t%s\t%s\n' "$unit" "$enabled" "$active" "$fragment_b64" \
+      >>"$BACKUP_DIR/systemd-units.tsv"
   done
 }
 

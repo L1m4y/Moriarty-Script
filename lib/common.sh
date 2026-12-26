@@ -56,9 +56,9 @@ restore_networkmanager_profiles() {
     warn 'nmcli is unavailable; cannot restore per-profile DNS values.'
     return 1
   }
-  while IFS='|' read -r uuid dns4_b64 ignore4_b64 dns6_b64 ignore6_b64 _ _ _; do
+  while IFS='|' read -r uuid dns4_b64 ignore4_b64 dns6_b64 ignore6_b64 _ _ _ || [[ -n "${uuid:-}${dns4_b64:-}${ignore4_b64:-}${dns6_b64:-}${ignore6_b64:-}" ]]; do
     [[ -n "$uuid" ]] || continue
-    if [[ ! "$uuid" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+    if [[ ! "$uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
       warn "invalid UUID in profile backup: $uuid"
       status=1
       continue
@@ -101,9 +101,9 @@ restore_networkmanager_identity() {
     warn 'nmcli is unavailable; cannot restore per-profile identity values.'
     return 1
   }
-  while IFS='|' read -r uuid field value_b64; do
+  while IFS='|' read -r uuid field value_b64 || [[ -n "${uuid:-}${field:-}${value_b64:-}" ]]; do
     [[ -n "$uuid" ]] || continue
-    if [[ ! "$uuid" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+    if [[ ! "$uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
       warn "invalid UUID in identity backup: $uuid"
       status=1
       continue
@@ -137,7 +137,7 @@ restore_sysctl_runtime() {
     warn 'sysctl is unavailable; runtime values were not restored.'
     return 1
   }
-  while IFS=$'\t' read -r key encoded; do
+  while IFS=$'\t' read -r key encoded || [[ -n "${key:-}${encoded:-}" ]]; do
     [[ -n "$key" ]] || continue
     if ! restore_sysctl_key_allowed "$key"; then
       warn "unexpected sysctl key in backup: $key"
@@ -159,7 +159,7 @@ restore_sysctl_runtime() {
 
 restore_systemd_states() {
   local file="$BACKUP_DIR/systemd-units.tsv"
-  local unit enabled active status=0
+  local unit enabled active fragment_b64 fragment_path current_enabled status=0
   [[ -f "$file" ]] || {
     warn 'No systemd service-state snapshot; service states cannot be restored exactly.'
     return 0
@@ -168,13 +168,98 @@ restore_systemd_states() {
     warn 'systemctl is unavailable; skipping unit-state restoration.'
     return 1
   }
-  while IFS=$'\t' read -r unit enabled active; do
+  while IFS=$'\t' read -r unit enabled active fragment_b64 || [[ -n "${unit:-}${enabled:-}${active:-}${fragment_b64:-}" ]]; do
     [[ -n "$unit" ]] || continue
     if ! restore_systemd_unit_allowed "$unit"; then
       warn "unexpected systemd unit in backup: $unit"
       status=1
       continue
     fi
+    current_enabled=$(systemctl is-enabled "$unit" 2>/dev/null || true)
+    case "$current_enabled" in
+      masked | masked-runtime)
+        run systemctl unmask "$unit" || {
+          warn "could not remove persistent mask from $unit"
+          status=1
+          continue
+        }
+        run systemctl unmask --runtime "$unit" || {
+          warn "could not remove runtime mask from $unit"
+          status=1
+          continue
+        }
+        ;;
+    esac
+    case "$enabled" in
+      linked | linked-runtime)
+        if [[ -z "$fragment_b64" ]]; then
+          current_enabled=$(systemctl is-enabled "$unit" 2>/dev/null || true)
+          if [[ "$current_enabled" == "$enabled" ]]; then
+            continue
+          fi
+          warn "cannot restore linked state for $unit; the backup has no source path"
+          status=1
+          continue
+        fi
+        fragment_path=$(printf '%s' "$fragment_b64" | base64 -d 2>/dev/null) || {
+          warn "could not decode linked unit path for $unit"
+          status=1
+          continue
+        }
+        if [[ "$fragment_path" != /* || ! -f "$fragment_path" ]]; then
+          warn "linked unit source path is unavailable for $unit"
+          status=1
+          continue
+        fi
+        current_enabled=$(systemctl is-enabled "$unit" 2>/dev/null || true)
+        case "$current_enabled" in
+          enabled | enabled-runtime | linked | linked-runtime)
+            run systemctl disable "$unit" || {
+              warn "could not clear existing enablement for linked unit $unit"
+              status=1
+              continue
+            }
+            run systemctl disable --runtime "$unit" || {
+              warn "could not clear runtime enablement for linked unit $unit"
+              status=1
+              continue
+            }
+            ;;
+        esac
+        if [[ "$enabled" == linked-runtime ]]; then
+          if run systemctl link --runtime "$fragment_path"; then
+            run systemctl daemon-reload || {
+              warn "could not reload systemd after restoring $unit"
+              status=1
+            }
+          else
+            warn "could not restore runtime link for $unit"
+            status=1
+          fi
+        else
+          if run systemctl link "$fragment_path"; then
+            run systemctl daemon-reload || {
+              warn "could not reload systemd after restoring $unit"
+              status=1
+            }
+          else
+            warn "could not restore link for $unit"
+            status=1
+          fi
+        fi
+        continue
+        ;;
+    esac
+    case "$enabled" in
+      masked | masked-runtime)
+        if [[ "$active" == active ]]; then
+          run systemctl start "$unit" || {
+            warn "could not start $unit before restoring its mask"
+            status=1
+          }
+        fi
+        ;;
+    esac
     case "$enabled" in
       enabled) run systemctl enable "$unit" || {
         warn "could not enable $unit"
@@ -212,14 +297,19 @@ restore_systemd_states() {
     esac
   done <"$file"
 
-  while IFS=$'\t' read -r unit enabled active; do
+  while IFS=$'\t' read -r unit enabled active fragment_b64 || [[ -n "${unit:-}${enabled:-}${active:-}${fragment_b64:-}" ]]; do
     [[ -n "$unit" ]] || continue
     restore_systemd_unit_allowed "$unit" || continue
     case "$active" in
-      active) run systemctl start "$unit" || {
-        warn "could not start $unit"
-        status=1
-      } ;;
+      active)
+        case "$enabled" in
+          masked | masked-runtime) ;;
+          *) run systemctl start "$unit" || {
+            warn "could not start $unit"
+            status=1
+          } ;;
+        esac
+        ;;
       inactive | failed | unknown | not-found | '') run systemctl stop "$unit" || {
         warn "could not stop $unit"
         status=1
