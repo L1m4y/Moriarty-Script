@@ -58,44 +58,69 @@ validate_networkmanager_snapshots() {
   file="$BACKUP_DIR/networkmanager-profiles.tsv"
   if [[ -f "$file" ]]; then
     awk -F '|' 'NF != 8 { bad=1 } END { exit bad }' "$file" || {
-      warn 'malformed NetworkManager profile snapshot: expected 8 fields'; return 1;
+      warn 'malformed NetworkManager profile snapshot: expected 8 fields'
+      return 1
     }
     while IFS='|' read -r uuid dns4 ignore4 dns6 ignore6 _ _ _ ||
       [[ -n "${uuid:-}${dns4:-}${ignore4:-}${dns6:-}${ignore6:-}" ]]; do
       if [[ -z "${uuid:-}" ]] || [[ ! "$uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
-        warn 'invalid UUID in NetworkManager profile snapshot'; return 1
+        warn 'invalid UUID in NetworkManager profile snapshot'
+        return 1
       fi
       if [[ -n ${seen_profiles[$uuid]:-} ]]; then
-        warn "duplicate NetworkManager profile snapshot: $uuid"; return 1
+        warn "duplicate NetworkManager profile snapshot: $uuid"
+        return 1
       fi
       seen_profiles["$uuid"]=1
       for encoded in "$dns4" "$ignore4" "$dns6" "$ignore6"; do
         if ! restore_valid_base64_field "$encoded"; then
-          warn "invalid base64 value in NetworkManager profile snapshot for $uuid"; return 1
+          warn "invalid base64 value in NetworkManager profile snapshot for $uuid"
+          return 1
         fi
       done
-      decoded_value=$(printf '%s' "$ignore4" | base64 -d 2>/dev/null) || { warn "invalid IPv4 DNS policy for $uuid"; return 1; }
-      if [[ "$decoded_value" != yes && "$decoded_value" != no ]]; then warn "invalid IPv4 DNS policy for $uuid"; return 1; fi
-      decoded_value=$(printf '%s' "$ignore6" | base64 -d 2>/dev/null) || { warn "invalid IPv6 DNS policy for $uuid"; return 1; }
-      if [[ "$decoded_value" != yes && "$decoded_value" != no ]]; then warn "invalid IPv6 DNS policy for $uuid"; return 1; fi
+      decoded_value=$(printf '%s' "$ignore4" | base64 -d 2>/dev/null) || {
+        warn "invalid IPv4 DNS policy for $uuid"
+        return 1
+      }
+      if [[ "$decoded_value" != yes && "$decoded_value" != no ]]; then
+        warn "invalid IPv4 DNS policy for $uuid"
+        return 1
+      fi
+      decoded_value=$(printf '%s' "$ignore6" | base64 -d 2>/dev/null) || {
+        warn "invalid IPv6 DNS policy for $uuid"
+        return 1
+      }
+      if [[ "$decoded_value" != yes && "$decoded_value" != no ]]; then
+        warn "invalid IPv6 DNS policy for $uuid"
+        return 1
+      fi
     done <"$file"
   fi
   file="$BACKUP_DIR/networkmanager-identity.tsv"
   if [[ -f "$file" ]]; then
     awk -F '|' 'NF != 3 { bad=1 } END { exit bad }' "$file" || {
-      warn 'malformed NetworkManager identity snapshot: expected 3 fields'; return 1;
+      warn 'malformed NetworkManager identity snapshot: expected 3 fields'
+      return 1
     }
     while IFS='|' read -r uuid field encoded || [[ -n "${uuid:-}${field:-}${encoded:-}" ]]; do
       if [[ -z "${uuid:-}" ]] || [[ ! "$uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
-        warn 'invalid UUID in NetworkManager identity snapshot'; return 1
+        warn 'invalid UUID in NetworkManager identity snapshot'
+        return 1
       fi
       if ! restore_networkmanager_identity_field_allowed "$field"; then
-        warn "unexpected NetworkManager field in identity backup: $field"; return 1
+        warn "unexpected NetworkManager field in identity backup: $field"
+        return 1
       fi
       row_key="$uuid|$field"
-      if [[ -n ${seen_identity[$row_key]:-} ]]; then warn "duplicate NetworkManager identity snapshot: $uuid/$field"; return 1; fi
+      if [[ -n ${seen_identity[$row_key]:-} ]]; then
+        warn "duplicate NetworkManager identity snapshot: $uuid/$field"
+        return 1
+      fi
       seen_identity["$row_key"]=1
-      if ! restore_valid_base64_field "$encoded"; then warn "invalid base64 identity value for $uuid/$field"; return 1; fi
+      if ! restore_valid_base64_field "$encoded"; then
+        warn "invalid base64 identity value for $uuid/$field"
+        return 1
+      fi
     done <"$file"
   fi
   return 0

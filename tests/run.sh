@@ -922,7 +922,7 @@ resolver_fns=$(awk '
 ' "$PROG_DIR/moriarty.sh")
 if grep -Fq 'metadata check skipped' <<<"$resolver_fns"; then
   fail 'resolver metadata verification fails closed'
-elif ! grep -Fq 'die '"'"'pinned resolver metadata could not be verified' <<<"$resolver_fns"; then
+elif ! grep -Fq "die 'DNS resolver metadata preflight failed" <<<"$resolver_fns"; then
   fail 'resolver metadata verification fails closed'
 else
   pass 'resolver metadata verification fails closed'
@@ -1306,7 +1306,8 @@ if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$
   pass 'restore skips systemd operations for units captured as not-found'
 else
   fail 'restore skips systemd operations for units captured as not-found'
-  cat "$restore_log" >&2; cat "$WORK_DIR/restore-not-found.out" >&2
+  cat "$restore_log" >&2
+  cat "$WORK_DIR/restore-not-found.out" >&2
 fi
 
 # Corrupt auxiliary state must be rejected before any manifest file is changed.
