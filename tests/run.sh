@@ -1343,6 +1343,19 @@ else
   fi
 fi
 
+printf 'must-remain-unchanged\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
+if FAKE_SYSTEMD_ENABLE_STATE=linked RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" >"$WORK_DIR/restore-legacy-linked-unchanged.out" 2>&1; then
+  if ! grep -q 'cannot restore linked state' "$WORK_DIR/restore-legacy-linked-unchanged.out"; then
+    pass 'legacy linked snapshot remains usable when the unit is still linked'
+  else
+    fail 'legacy linked snapshot remains usable when the unit is still linked'
+    cat "$WORK_DIR/restore-legacy-linked-unchanged.out" >&2
+  fi
+else
+  fail 'legacy linked snapshot remains usable when the unit is still linked'
+  cat "$WORK_DIR/restore-legacy-linked-unchanged.out" >&2
+fi
+
 rm -rf "$restore_root" "$restore_backup"
 rm -rf "$backup"
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
