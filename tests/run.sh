@@ -371,6 +371,7 @@ MOCK
 cat >"$check_bin/timeout" <<'MOCK'
 #!/usr/bin/env bash
 if [[ -n ${FAKE_TIMEOUT_LOG:-} ]]; then printf '%s\n' "$*" >>"$FAKE_TIMEOUT_LOG"; fi
+while [[ ${1:-} == --kill-after=* ]]; do shift; done
 shift
 exec "$@"
 MOCK
@@ -677,7 +678,7 @@ fi
 timeout_log="$WORK_DIR/resolver-timeout.log"
 : >"$timeout_log"
 if FAKE_TIMEOUT_LOG="$timeout_log" run_check_fixture "$check_root" "$WORK_DIR/check-resolver-timeout.out" &&
-  grep -Eq '^30 dnscrypt-proxy -list -config ' "$timeout_log"; then
+  grep -Eq '^--kill-after=5s 30s dnscrypt-proxy -list -config ' "$timeout_log"; then
   pass 'resolver metadata lookup is bounded by a 30-second timeout'
 else
   fail 'resolver metadata lookup is bounded by a 30-second timeout'
@@ -692,9 +693,15 @@ if FAKE_DNSCRYPT_VERSION=2.1.21 PATH="$check_bin:$PATH" bash -c '
 ' _ "$PROG_DIR" "$dnscrypt_config_test" &&
   grep -Fq 'refresh_delay = 72' "$dnscrypt_config_test" &&
   grep -Fq 'cache_ttl = 168' "$dnscrypt_config_test"; then
-  pass 'DNS resolver metadata uses a 72-hour refresh and 168-hour signed-cache TTL'
+  pass 'DNS resolver metadata uses a 72-hour refresh and 168-hour cache freshness window'
 else
-  fail 'DNS resolver metadata uses a 72-hour refresh and 168-hour signed-cache TTL'
+  fail 'DNS resolver metadata uses a 72-hour refresh and 168-hour cache freshness window'
+fi
+
+if grep -Fq 'timeout --kill-after=10s 300s pacman -S --needed --noconfirm dnscrypt-proxy bind' "$PROG_DIR/moriarty.sh"; then
+  pass 'pacman dependency installation has a hard 300-second timeout'
+else
+  fail 'pacman dependency installation has a hard 300-second timeout'
 fi
 
 dns_preflight_line=$(grep -n 'verify_resolver_metadata "$dnscrypt_candidate"' "$PROG_DIR/moriarty.sh" | cut -d: -f1)
@@ -854,6 +861,15 @@ if [[ "${1:-}" == list-units ]]; then
   esac
   exit 0
 fi
+if [[ "${1:-}" == list-units ]]; then
+  case "${FAKE_ACTIVE_UNIT:-}" in
+    dhcpcd@*.service | netctl@*.service | netctl-auto@*.service)
+      echo "$FAKE_ACTIVE_UNIT"
+      exit 0
+      ;;
+  esac
+  exit 0
+fi
 if [[ "${1:-}" == is-active && "${2:-}" == --quiet ]]; then
   [[ "${3:-}" == "${FAKE_ACTIVE_UNIT:-}" ]] && exit 0
   if [[ "${3:-}" == NetworkManager.service && "${FAKE_NM_ACTIVE:-0}" == 1 ]]; then exit 0; fi
@@ -871,6 +887,11 @@ if FAKE_ACTIVE_UNIT=dhcpcd.service PATH="$network_guard_bin:$PATH" bash -c '
 ' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
   fail 'DNS takeover rejects active dhcpcd'
 else pass 'DNS takeover rejects active dhcpcd'; fi
+if FAKE_ACTIVE_UNIT=dhcpcd@enp9s0.service PATH="$network_guard_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=1; require_supported_dns_manager
+' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
+  fail 'DNS takeover rejects an active dhcpcd instance'
+else pass 'DNS takeover rejects an active dhcpcd instance'; fi
 if FAKE_ACTIVE_UNIT=dhcpcd@enp9s0.service PATH="$network_guard_bin:$PATH" bash -c '
   source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=1; require_supported_dns_manager
 ' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then

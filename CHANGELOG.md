@@ -4,11 +4,13 @@
 
 ### Fixed
 - Resolver metadata is preflighted after dependency installation but before any
-  Moriarty-managed host configuration changes; enumeration remains bounded by
-  a 30-second timeout.
-- Explicitly retain the signed resolver-list cache for up to 168 hours while
-  attempting refreshes every 72 hours, allowing fallback during temporary
-  captive-portal or offline conditions.
+  Moriarty-managed host configuration changes; enumeration is bounded by a
+  30-second timeout plus a 5-second kill grace period.
+- Bound pacman dependency installation to 300 seconds plus a 10-second kill
+  grace period, even when DisableDownloadTimeout is configured.
+- Explicitly set the resolver source cache freshness window to 168 hours and
+  refresh every 72 hours; on failed refresh, a signature-valid cached source
+  remains a startup fallback even when stale.
 - Refuse DNS takeover when competing network managers are active, including
   systemd-networkd, dhcpcd/netctl instances, ConnMan and iwd's built-in network configuration.
 - Validate both NetworkManager snapshots before either rollback helper replays

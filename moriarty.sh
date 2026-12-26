@@ -1169,7 +1169,7 @@ resolver_metadata_ok() {
   temporary=$(mktemp /tmp/moriarty-resolvers.XXXXXX)
   register_temp "$temporary"
   sed '/^[[:space:]]*server_names[[:space:]]*=/d' "$config" >"$temporary"
-  if ! list=$(timeout 30 dnscrypt-proxy -list -config "$temporary" 2>/dev/null); then
+  if ! list=$(timeout --kill-after=5s 30s dnscrypt-proxy -list -config "$temporary" 2>/dev/null); then
     rm -f -- "$temporary"
     record_status 'mismatch' 'could not enumerate resolver metadata; DNSSEC/no-log filters cannot be verified'
     return 1
@@ -1944,8 +1944,8 @@ main() {
   if ((SKIP_DNS)); then
     ok 'DNS phase skipped; no packages installed for it'
   else
-    pacman -S --needed --noconfirm dnscrypt-proxy bind ||
-      die 'dependency installation failed; check network and pacman mirrors'
+    timeout --kill-after=10s 300s pacman -S --needed --noconfirm dnscrypt-proxy bind ||
+      die 'dependency installation failed or exceeded the 300-second limit; check network and pacman mirrors'
     require_command dnscrypt-proxy
     require_command dig
     ok 'dnscrypt-proxy and bind are installed'
