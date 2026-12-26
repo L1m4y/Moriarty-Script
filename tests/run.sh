@@ -374,6 +374,10 @@ MOCK
 cat >"$check_bin/modprobe" <<'MOCK'
 #!/usr/bin/env bash
 module=${!#:-}
+if [[ ${FAKE_MODPROBE_BUILTIN:-0} == 1 ]]; then
+  printf 'builtin %s\\n' "$module"
+  exit 0
+fi
 if [[ ${FAKE_MODPROBE_UNBLOCKED:-0} == 1 ]]; then
   printf 'insmod /lib/modules/test/%s.ko\n' "$module"
   exit 0
@@ -452,6 +456,7 @@ run_check_fixture() {
     FAKE_NM_IGNORE6="${FAKE_NM_IGNORE6-yes}" \
     FAKE_NM_LIST="${FAKE_NM_LIST-11111111-1111-1111-1111-111111111111:802-3-ethernet}" \
     FAKE_MODPROBE_UNBLOCKED="${FAKE_MODPROBE_UNBLOCKED-0}" \
+    FAKE_MODPROBE_BUILTIN="${FAKE_MODPROBE_BUILTIN-0}" \
     FAKE_DNSCRYPT_LIST_FAIL="${FAKE_DNSCRYPT_LIST_FAIL-0}" \
     FAKE_DNSCRYPT_LIST_DROP="${FAKE_DNSCRYPT_LIST_DROP-0}" \
     FAKE_DNSCRYPT_VERSION="${FAKE_DNSCRYPT_VERSION-2.1.21}" \
@@ -465,6 +470,50 @@ if run_check_fixture "$check_root" "$WORK_DIR/check-good.out"; then
 else
   fail 'check passes on a complete fixture'
   cat "$WORK_DIR/check-good.out" >&2
+fi
+
+# The persistent report must use a fresh, private pathname and never follow
+# the historical predictable /tmp path if an unprivileged user planted a symlink.
+legacy_report=/tmp/moriarty-check-report.txt
+report_marker="$WORK_DIR/report-marker"
+if [[ ! -e "$legacy_report" && ! -L "$legacy_report" ]]; then
+  printf 'keep-this-content\\n' >"$report_marker"
+  ln -s "$report_marker" "$legacy_report"
+  if run_check_fixture "$check_root" "$WORK_DIR/check-report-safe.out" &&
+    [[ "$(cat "$report_marker")" == 'keep-this-content' ]]; then
+    pass 'check report does not follow a predictable /tmp symlink'
+  else
+    fail 'check report does not follow a predictable /tmp symlink'
+    cat "$WORK_DIR/check-report-safe.out" >&2
+  fi
+  rm -f -- "$legacy_report"
+else
+  log 'SKIP: legacy check-report path already exists; preserving it.'
+  : >"$WORK_DIR/check-report-safe.out"
+fi
+saved_report=$(sed -n 's/^Full report saved to //p' "$WORK_DIR/check-report-safe.out" | tail -n 1)
+if [[ -n "$saved_report" && -f "$saved_report" && "$(stat -c '%a' "$saved_report")" == 600 ]]; then
+  pass 'persistent check report is created with private permissions'
+else
+  fail 'persistent check report is created with private permissions'
+fi
+[[ -z "$saved_report" ]] || rm -f -- "$saved_report"
+
+# Built-in modules are reported as unsupported, not as policy mismatches.
+if FAKE_MODPROBE_BUILTIN=1 run_check_fixture "$check_root" "$WORK_DIR/check-builtin.out"; then
+  saved_report=$(sed -n 's/^Full report saved to //p' "$WORK_DIR/check-builtin.out" | tail -n 1)
+  if [[ -n "$saved_report" ]] &&
+    grep -q 'module dccp is built in' "$saved_report" &&
+    ! grep -q '[mismatch] module dccp' "$saved_report"; then
+    pass 'check recognizes kmod builtin output without a false mismatch'
+  else
+    fail 'check recognizes kmod builtin output without a false mismatch'
+    cat "$WORK_DIR/check-builtin.out" >&2
+  fi
+  [[ -z "$saved_report" ]] || rm -f -- "$saved_report"
+else
+  fail 'check accepts a kernel with built-in modules'
+  cat "$WORK_DIR/check-builtin.out" >&2
 fi
 
 # A single transient direct DNS query failure must be retried by --check.
@@ -800,10 +849,32 @@ pass 'restore list exits 0'
 
 if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
   log 'Not root; skipping backup ownership and permission tests.'
-  printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
+  printf '\\n%d passed, %d failed\\n' "$PASS" "$FAIL"
   [[ "$FAIL" -eq 0 ]]
   exit
 fi
+
+# A held apply/restore lock must be detected before the backup manifest is read.
+lock_root=$(mktemp -d "$WORK_DIR/restore-lock-root.XXXXXX")
+mkdir -p "$lock_root/root" "$lock_root/run/lock"
+lock_backup=$(mktemp -d "$lock_root/root/moriarty-backup.LOCK.XXXXXX")
+chmod 0700 "$lock_backup"
+if (
+  exec 8>"$lock_root/run/lock/moriarty.lock"
+  flock -n 8
+  if MORIARTY_ROOT="$lock_root" "$PROG_DIR/moriarty-restore.sh" --yes "$lock_backup" \\
+    >"$WORK_DIR/restore-locked.out" 2>&1; then
+    exit 1
+  fi
+  grep -q 'another Moriarty process' "$WORK_DIR/restore-locked.out" &&
+    ! grep -q 'MANIFEST is missing' "$WORK_DIR/restore-locked.out"
+); then
+  pass 'restore acquires the lock before inspecting backup metadata'
+else
+  fail 'restore acquires the lock before inspecting backup metadata'
+  cat "$WORK_DIR/restore-locked.out" >&2
+fi
+rm -rf -- "$lock_root"
 
 # Set up a synthetic, valid v2 backup.
 backup=$(mktemp -d /root/moriarty-backup.TEST.XXXXXX)
@@ -855,6 +926,8 @@ restore_bad_manifest 'empty checksum column is rejected' \
   $'created\t/etc/NetworkManager/conf.d/90-dns-none.conf\t'
 restore_bad_manifest 'extra manifest column is rejected' \
   $'modified\t/etc/sysctl.d/99-moriarty-hardening.conf\t'"$hash"$'\textra'
+restore_bad_manifest 'duplicate manifest paths are rejected' \
+  $'created\t/etc/sysctl.d/99-moriarty-hardening.conf\t-'
 
 if ! compgen -G "$backup/.manifest.entries.*" >/dev/null; then
   pass 'validation failure leaves no manifest temp file'
