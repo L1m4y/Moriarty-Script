@@ -171,7 +171,7 @@ main() {
   local -a entries=()
   local -A seen_paths=()
   local action path checksum extra relative saved parent parent_real
-  local entries_file state_file state_mode target temporary lock_file backup_parent encoded_target encoded_target_nl
+  local entries_file state_file state_mode target temporary lock_file backup_parent encoded_link
 
   while (($#)); do
     case "$1" in
@@ -340,12 +340,9 @@ main() {
         if ((manifest_version == 2)); then
           [[ "$extra" =~ ^link:[A-Za-z0-9+/]+=*$ ]] ||
             die "invalid symlink checksum for $path"
-          encoded_target=$(readlink -n -- "$saved" | base64 -w0) ||
+          encoded_link=$(readlink -- "$saved" | base64 -w0) ||
             die "cannot read symlink payload for $path"
-          encoded_target_nl=$(readlink -- "$saved" | base64 -w0) ||
-            die "cannot read symlink payload for $path"
-          [[ "${extra#link:}" == "$encoded_target" ||
-            "${extra#link:}" == "$encoded_target_nl" ]] ||
+          [[ "${extra#link:}" == "$encoded_link" ]] ||
             die "checksum mismatch for $path"
         fi
       elif [[ ! -f "$saved" ]]; then
