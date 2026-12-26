@@ -387,7 +387,9 @@ main() {
     case "$action" in
       modified)
         parent=$(dirname -- "$target")
-        run mkdir -p -m 0755 -- "$parent"
+        if [[ ! -d "$parent" ]]; then
+          run install -d -m 0755 -- "$parent"
+        fi
         if ((DRY_RUN == 0)); then
           temporary=$(mktemp "$parent/.moriarty-restore.XXXXXX") ||
             die "cannot stage restore for $path"
