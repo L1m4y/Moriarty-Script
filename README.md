@@ -87,6 +87,7 @@ sudo ./moriarty-restore.sh /root/moriarty-backup.<timestamp>
 
 - Arch Linux or a compatible derivative (`pacman`, `systemd`, `NetworkManager`)
 - Root privileges (`sudo`)
+- When DNS is enabled, Moriarty refuses active competing network managers (`systemd-networkd`, `dhcpcd` (including instances), `ConnMan`, `netctl`) and iwd's built-in network configuration. iwd remains compatible as a NetworkManager Wi-Fi backend when `EnableNetworkConfiguration` is disabled.
 - Keep `lib/common.sh` and `lib/restore-policy.sh` alongside both scripts;
   they provide shared restore operations and the single managed-path policy.
 
@@ -142,7 +143,8 @@ newest `/root/moriarty-backup.*`.
 - Every file overwritten is backed up first to `/root/moriarty-backup.<timestamp>/`, preserving its path inside `/etc`; the manifest drives `moriarty-restore.sh`.
 - If a phase fails after `/etc/resolv.conf` and the NetworkManager DNS file have been repointed at dnscrypt, both are restored before exit, so a failed run does not leave the machine without a working resolver.
 - dnscrypt configuration is validated with `dnscrypt-proxy --check` before the service is enabled; a broken config aborts instead of starting a dead proxy.
-- Resolver metadata is verified before switching the resolver. If `dnscrypt-proxy -list` fails or times out, the run aborts instead of continuing with unverified DNSSEC/no-log filters. `--check` re-validates it, and `moriarty.sh --check-resolvers` (exit non-zero on failure) can run from a systemd timer to catch drift after the resolver list updates; see `docs/USAGE.md`.
+- Resolver metadata is verified immediately after dependency installation and before any Moriarty-managed host configuration changes. The lookup is bounded by a 30-second timeout plus a 5-second kill grace period. The signed resolver-list cache is refreshed every 72 hours and considered fresh for 168 hours; if refresh fails, dnscrypt-proxy can still fall back to a cache whose Minisign signature verifies, even when stale. A first run without a valid cache or source access stops before host configuration changes.
+- Package installation is bounded by 300 seconds plus a 10-second kill grace period, even if pacman is configured with `DisableDownloadTimeout`. `--check` re-validates it, and `moriarty.sh --check-resolvers` (exit non-zero on failure) can run from a systemd timer to catch drift after the resolver list updates; see `docs/USAGE.md`.
 - Verification queries the real system path (`/etc/resolv.conf`) and reports `systemd-resolved` upstreams different from `127.0.0.1` or `::1`, instead of scanning a hard-coded list of addresses.
 - `--check` audits hardening sysctl, the enabled performance profile, NetworkManager identity and effective `main.dns`, IPv4/IPv6 profile DNS, DNS service and resolution path, module rules, Avahi `[publish]`, and UFW's sysctl file. Any `ERROR` (mismatch, missing file, rejected value, inactive DNS) makes it exit non-zero; components omitted with `--skip-*` are not reported as failures.
 - Spare `systemd.link` rules created by older Moriarty versions are removed, so only the NetworkManager identity layer remains.

@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.4.14
+
+### Fixed
+- Resolver metadata is preflighted after dependency installation but before any
+  Moriarty-managed host configuration changes; enumeration is bounded by a
+  30-second timeout plus a 5-second kill grace period.
+- Bound pacman dependency installation to 300 seconds plus a 10-second kill
+  grace period, even when DisableDownloadTimeout is configured.
+- Explicitly set the resolver source cache freshness window to 168 hours and
+  refresh every 72 hours; on failed refresh, a signature-valid cached source
+  remains a startup fallback even when stale.
+- Refuse DNS takeover when competing network managers are active, including
+  systemd-networkd, dhcpcd/netctl instances, ConnMan, and iwd's built-in
+  network configuration.
+- Validate captured NetworkManager snapshots before apply begins and again before
+  either rollback helper replays them; malformed or truncated state cannot
+  partially modify profiles.
+- Write NetworkManager snapshots to private temporary files and atomically
+  publish them only after capture completes.
+- Skip systemd operations for units recorded as not-found, avoiding false
+  rollback failures for optional services absent at backup time.
+- Add regression coverage for bounded package and resolver downloads,
+  DNS cache freshness, manager conflicts, atomic snapshot capture and
+  validation, malformed rollback data, and not-found systemd units.
+
 ## 2.4.13
 
 ### Fixed

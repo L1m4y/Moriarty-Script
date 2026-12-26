@@ -13,7 +13,7 @@ PROG=${0##*/}
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=lib/restore-policy.sh
 source "$SCRIPT_DIR/lib/restore-policy.sh"
-VERSION='2.4.13'
+VERSION='2.4.14'
 
 PROFILE='balanced'
 PERFORMANCE='none'
@@ -153,6 +153,56 @@ report_line() {
 # --check when MORIARTY_ROOT is provided; apply never redirects system writes.
 hostpath() {
   printf '%s%s' "$ROOT_PREFIX" "$1"
+}
+
+iwd_network_configuration_enabled() {
+  local config
+  config=$(hostpath /etc/iwd/main.conf)
+  [[ -f "$config" ]] || return 1
+  awk '
+    {
+      line=$0
+      sub(/[[:space:]]*#.*/, "", line)
+      if (line ~ /^[[:space:]]*\[General\][[:space:]]*$/) {
+        general=1
+        next
+      }
+      if (line ~ /^[[:space:]]*\[/) {
+        general=0
+        next
+      }
+      if (general && line ~ /^[[:space:]]*EnableNetworkConfiguration[[:space:]]*=/) {
+        sub(/^[^=]*=/, "", line)
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+        value=tolower(line)
+      }
+    }
+    END { exit !(value == "true" || value == "yes" || value == "1") }
+  ' "$config"
+}
+has_active_network_manager_instance() {
+  local active_units
+  active_units=$(systemctl list-units --type=service --state=active --no-legend 'dhcpcd@*.service' 'netctl@*.service' 'netctl-auto@*.service' 2>/dev/null) || return 1
+  [[ -n "$active_units" ]]
+}
+
+# DNS takeover is supported only when NetworkManager owns network configuration.
+require_supported_dns_manager() {
+  local unit
+  for unit in systemd-networkd.service dhcpcd.service connman.service; do
+    if systemctl is-active --quiet "$unit"; then
+      die "$unit is active; stop the competing network manager or use --skip-dns"
+    fi
+  done
+  if has_active_network_manager_instance; then
+    die 'an active dhcpcd/netctl service instance is running; stop it or use --skip-dns'
+  fi
+  if systemctl is-active --quiet iwd.service && iwd_network_configuration_enabled; then
+    die 'iwd has EnableNetworkConfiguration=true; disable its built-in network configuration or use --skip-dns'
+  fi
+  if ((!SKIP_NETWORK)) && ! systemctl is-active --quiet NetworkManager.service; then
+    die 'NetworkManager.service is not active; use --skip-network only with a supported DNS configuration, or use --skip-dns'
+  fi
 }
 
 record_status() {
@@ -804,9 +854,11 @@ require_effective_dns_none() {
 }
 
 capture_networkmanager_profiles() {
-  local listing uuid type dns4 ignore4 dns6 ignore6 method4 method6 eap
-  : >"$BACKUP_DIR/networkmanager-profiles.tsv"
-  chmod 0600 "$BACKUP_DIR/networkmanager-profiles.tsv"
+  local temporary listing uuid type dns4 ignore4 dns6 ignore6 method4 method6 eap
+  temporary=$(mktemp "$BACKUP_DIR/.networkmanager-profiles.XXXXXX") ||
+    die 'cannot create temporary NetworkManager profile snapshot'
+  register_temp "$temporary"
+  chmod 0600 "$temporary"
   listing=$(LC_ALL=C nmcli -t -f UUID,TYPE connection show 2>/dev/null) ||
     die 'cannot enumerate NetworkManager profiles'
   while IFS=: read -r uuid type; do
@@ -822,12 +874,13 @@ capture_networkmanager_profiles() {
     printf '%s|%s|%s|%s|%s|%s|%s|%s\n' \
       "$uuid" "$(b64 "$dns4")" "$(b64 "$ignore4")" "$(b64 "$dns6")" \
       "$(b64 "$ignore6")" "$(b64 "$method4")" "$(b64 "$method6")" "$(b64 "$eap")" \
-      >>"$BACKUP_DIR/networkmanager-profiles.tsv"
+      >>"$temporary"
   done <<<"$listing"
+  mv -fT -- "$temporary" "$BACKUP_DIR/networkmanager-profiles.tsv" ||
+    die 'cannot publish complete NetworkManager profile snapshot'
 }
-
 capture_networkmanager_identity() {
-  local listing uuid type field value
+  local temporary listing uuid type field value
   local -a fields=(
     connection.stable-id
     ipv4.dhcp-client-id
@@ -837,9 +890,15 @@ capture_networkmanager_identity() {
     ipv6.addr-gen-mode
     ipv6.ip6-privacy
   )
-  : >"$BACKUP_DIR/networkmanager-identity.tsv"
-  chmod 0600 "$BACKUP_DIR/networkmanager-identity.tsv"
-  ((FORCE_PROFILE_IDENTITY)) || return 0
+  temporary=$(mktemp "$BACKUP_DIR/.networkmanager-identity.XXXXXX") ||
+    die 'cannot create temporary NetworkManager identity snapshot'
+  register_temp "$temporary"
+  chmod 0600 "$temporary"
+  if ! ((FORCE_PROFILE_IDENTITY)); then
+    mv -fT -- "$temporary" "$BACKUP_DIR/networkmanager-identity.tsv" ||
+      die 'cannot publish empty NetworkManager identity snapshot'
+    return 0
+  fi
   listing=$(LC_ALL=C nmcli -t -f UUID,TYPE connection show 2>/dev/null) ||
     die 'cannot enumerate NetworkManager profiles'
   while IFS=: read -r uuid type; do
@@ -851,10 +910,8 @@ capture_networkmanager_identity() {
     esac
     for field in "${fields[@]}"; do
       value=$(nm_value "$uuid" "$field")
-      printf '%s|%s|%s\n' "$uuid" "$field" "$(b64 "$value")" \
-        >>"$BACKUP_DIR/networkmanager-identity.tsv"
+      printf '%s|%s|%s\n' "$uuid" "$field" "$(b64 "$value")" >>"$temporary"
     done
-    # Keep the per-type array from accumulating MAC fields across profiles.
     fields=(
       connection.stable-id
       ipv4.dhcp-client-id
@@ -865,8 +922,9 @@ capture_networkmanager_identity() {
       ipv6.ip6-privacy
     )
   done <<<"$listing"
+  mv -fT -- "$temporary" "$BACKUP_DIR/networkmanager-identity.tsv" ||
+    die 'cannot publish complete NetworkManager identity snapshot'
 }
-
 modify_networkmanager_profiles() {
   local file="$BACKUP_DIR/networkmanager-profiles.tsv"
   local uuid dns4_b64 ignore4_b64 dns6_b64 ignore6_b64 method4_b64 method6_b64 eap_b64
@@ -1041,10 +1099,10 @@ dnscrypt_minisign_key() {
   fi
 }
 
-write_dnscrypt_config() {
-  local minisign_key
+build_dnscrypt_config() {
+  local output=$1 minisign_key
   minisign_key=$(dnscrypt_minisign_key)
-  write_file /etc/dnscrypt-proxy/dnscrypt-proxy.toml <<EOF
+  cat >"$output" <<EOF
 # Moriarty: local encrypted resolver.
 # server_names is an explicit, pinned list. The require_* filters do not apply
 # to explicit names, so Moriarty verifies the metadata with dnscrypt-proxy -list
@@ -1083,7 +1141,16 @@ urls = ['https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3
 cache_file = '/var/cache/dnscrypt-proxy/public-resolvers.md'
 minisign_key = '$minisign_key'
 refresh_delay = 72
+# Keep a verified signed cache usable for up to seven days if refresh fails.
+cache_ttl = 168
 EOF
+  chmod 0600 "$output"
+}
+
+write_dnscrypt_config() {
+  local candidate=$1
+  [[ -f "$candidate" ]] || die 'DNS configuration preflight file is missing'
+  write_file /etc/dnscrypt-proxy/dnscrypt-proxy.toml <"$candidate"
 }
 
 # Returns 0 only when both pinned resolvers are present in a filtered list.
@@ -1102,7 +1169,7 @@ resolver_metadata_ok() {
   temporary=$(mktemp /tmp/moriarty-resolvers.XXXXXX)
   register_temp "$temporary"
   sed '/^[[:space:]]*server_names[[:space:]]*=/d' "$config" >"$temporary"
-  if ! list=$(timeout 30 dnscrypt-proxy -list -config "$temporary" 2>/dev/null); then
+  if ! list=$(timeout --kill-after=5s 30s dnscrypt-proxy -list -config "$temporary" 2>/dev/null); then
     rm -f -- "$temporary"
     record_status 'mismatch' 'could not enumerate resolver metadata; DNSSEC/no-log filters cannot be verified'
     return 1
@@ -1121,8 +1188,9 @@ resolver_metadata_ok() {
 }
 
 verify_resolver_metadata() {
-  resolver_metadata_ok ||
-    die 'pinned resolver metadata could not be verified or no longer satisfies the filters; refusing to continue'
+  local config=$1
+  resolver_metadata_ok "$config" ||
+    die 'DNS resolver metadata preflight failed; no Moriarty-managed system configuration has been changed. Check connectivity/captive portal access or retry while a valid signed resolver cache is available.'
 }
 
 dnscrypt_query_ok() {
@@ -1715,7 +1783,7 @@ run_check() {
 }
 
 main() {
-  local candidate performance
+  local candidate performance dnscrypt_candidate
   while (($#)); do
     case "$1" in
       -h | --help)
@@ -1831,6 +1899,7 @@ main() {
   fi
   if ! ((SKIP_DNS)); then
     require_command timeout
+    require_supported_dns_manager
   fi
   # --skip-network leaves NetworkManager untouched. With encrypted DNS enabled,
   # resolv.conf must not be under NetworkManager's control; verify that before
@@ -1860,17 +1929,8 @@ main() {
 
   candidate="$BACKUP_DIR/sysctl-candidate.conf"
   performance="$BACKUP_DIR/performance-candidate.conf"
+  dnscrypt_candidate="$BACKUP_DIR/dnscrypt-proxy-preflight.toml"
   build_sysctl_candidate "$candidate"
-  # ensure_bbr_module can write /etc/modules-load.d, so the transaction starts
-  # before it runs; otherwise a later failure would leave that file behind.
-  CHANGES_STARTED=1
-  if [[ "$PERFORMANCE" != 'none' ]]; then
-    ensure_bbr_module || true
-  fi
-  build_performance_candidate "$performance"
-
-  capture_sysctl_state "$candidate" "$performance"
-  capture_service_state
   if ! ((SKIP_NETWORK)); then
     if ! ((SKIP_DNS)) || { ((FORCE_PROFILE_IDENTITY)) && ! ((SKIP_IDENTITY)); }; then
       capture_networkmanager_profiles
@@ -1878,18 +1938,39 @@ main() {
     if ! ((SKIP_IDENTITY)) && ((FORCE_PROFILE_IDENTITY)); then
       capture_networkmanager_identity
     fi
+    validate_networkmanager_snapshots ||
+      die 'captured NetworkManager snapshots failed validation; refusing to continue'
   fi
 
   log '[1/7] Dependencies'
   if ((SKIP_DNS)); then
     ok 'DNS phase skipped; no packages installed for it'
   else
-    pacman -S --needed --noconfirm dnscrypt-proxy bind ||
-      die 'dependency installation failed; check network and pacman mirrors'
+    timeout --kill-after=10s 300s pacman -S --needed --noconfirm dnscrypt-proxy bind ||
+      die 'dependency installation failed or exceeded the 300-second limit; check network and pacman mirrors'
     require_command dnscrypt-proxy
     require_command dig
     ok 'dnscrypt-proxy and bind are installed'
   fi
+
+  # Capture after package installation so newly installed units are recorded as
+  # disabled/inactive rather than not-found and can be restored on rollback.
+  capture_service_state
+
+  # Verify signed resolver metadata before any Moriarty-managed host changes.
+  if ! ((SKIP_DNS)); then
+    build_dnscrypt_config "$dnscrypt_candidate"
+    verify_resolver_metadata "$dnscrypt_candidate"
+  fi
+
+  # ensure_bbr_module can write /etc/modules-load.d, so begin the transaction
+  # before loading it or applying any other host configuration.
+  CHANGES_STARTED=1
+  if [[ "$PERFORMANCE" != 'none' ]]; then
+    ensure_bbr_module || true
+  fi
+  build_performance_candidate "$performance"
+  capture_sysctl_state "$candidate" "$performance"
 
   report_section 'environment'
   report_line 'info' "version=$VERSION profile=$PROFILE kernel=$(uname -r)"
@@ -1972,8 +2053,7 @@ EOF
   if ((SKIP_DNS)); then
     ok 'DNS phase skipped'
   else
-    write_dnscrypt_config
-    verify_resolver_metadata
+    write_dnscrypt_config "$dnscrypt_candidate"
     require_effective_dns_none
     start_dnscrypt
     write_resolved_config
