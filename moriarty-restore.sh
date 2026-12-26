@@ -71,7 +71,7 @@ valid_base64_field() {
 
 validate_auxiliary_snapshots() {
   local file uuid field encoded dns4 ignore4 dns6 ignore6
-  local key unit enabled active tab row_key decoded_value
+  local key unit enabled active fragment_b64 tab row_key decoded_value
   local -A seen_profiles=() seen_identity=() seen_sysctl=() seen_units=()
   tab=$(printf '\011')
 
@@ -144,10 +144,10 @@ validate_auxiliary_snapshots() {
 
   file="$BACKUP_DIR/systemd-units.tsv"
   if [[ -f "$file" ]]; then
-    awk -F '\t' 'NF != 3 { bad=1 } END { exit bad }' "$file" ||
-      die "malformed systemd unit snapshot: expected 3 fields"
-    while IFS="$tab" read -r unit enabled active ||
-      [[ -n "${unit:-}${enabled:-}${active:-}" ]]; do
+    awk -F '\t' '(NF != 3 && NF != 4) { bad=1 } END { exit bad }' "$file" ||
+      die "malformed systemd unit snapshot: expected 3 or 4 fields"
+    while IFS="$tab" read -r unit enabled active fragment_b64 ||
+      [[ -n "${unit:-}${enabled:-}${active:-}${fragment_b64:-}" ]]; do
       [[ -n "${unit:-}" ]] || continue
       restore_systemd_unit_allowed "$unit" ||
         die "unexpected systemd unit in backup: $unit"
@@ -161,6 +161,22 @@ validate_auxiliary_snapshots() {
       case "$active" in
         active | inactive | failed | activating | deactivating | reloading | maintenance | refreshing | unknown | not-found) ;;
         *) die "invalid systemd active state '$active' for $unit" ;;
+      esac
+      case "$enabled" in
+        linked | linked-runtime)
+          [[ -n "$fragment_b64" ]] ||
+            die "linked systemd unit $unit is missing its source path"
+          valid_base64_field "$fragment_b64" ||
+            die "invalid linked systemd unit path for $unit"
+          decoded_value=$(printf '%s' "$fragment_b64" | base64 -d 2>/dev/null) ||
+            die "invalid linked systemd unit path for $unit"
+          [[ "$decoded_value" == /* && -f "$decoded_value" ]] ||
+            die "linked systemd unit source path is unavailable for $unit"
+          ;;
+        *)
+          [[ -z "$fragment_b64" ]] ||
+            die "unexpected linked unit path for non-linked systemd unit $unit"
+          ;;
       esac
     done <"$file"
   fi
