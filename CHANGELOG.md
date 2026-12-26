@@ -10,7 +10,7 @@
   attempting refreshes every 72 hours, allowing fallback during temporary
   captive-portal or offline conditions.
 - Refuse DNS takeover when competing network managers are active, including
-  systemd-networkd, dhcpcd, ConnMan and iwd's built-in network configuration.
+  systemd-networkd, dhcpcd/netctl instances, ConnMan and iwd's built-in network configuration.
 - Validate both NetworkManager snapshots before either rollback helper replays
   them; malformed or truncated state can no longer partially modify profiles.
 - Write NetworkManager snapshots to private temporary files and atomically
