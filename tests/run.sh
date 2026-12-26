@@ -1219,6 +1219,20 @@ else
     cat "$WORK_DIR/restore-incomplete-profile.out" >&2
   fi
 fi
+printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$uuid" "$(printf '9.9.9.9' | base64 -w0)" "$(printf 'bogus' | base64 -w0)" "$(printf '' | base64 -w0)" "$(printf 'no' | base64 -w0)" "$(printf 'auto' | base64 -w0)" "$(printf 'auto' | base64 -w0)" '' >"$invalid_state_backup/networkmanager-profiles.tsv"
+chmod 0600 "$invalid_state_backup/networkmanager-profiles.tsv"
+printf 'must-remain-unchanged\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
+if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" >"$WORK_DIR/restore-invalid-profile-policy.out" 2>&1; then
+  fail 'invalid NetworkManager DNS policy is rejected before applying files'
+else
+  if [[ "$(cat "$restore_root/etc/avahi/avahi-daemon.conf")" == 'must-remain-unchanged' ]] && ! grep -q 'Restoring managed files:' "$WORK_DIR/restore-invalid-profile-policy.out"; then
+    pass 'invalid NetworkManager DNS policy is rejected before applying files'
+  else
+    fail 'invalid NetworkManager DNS policy is rejected before applying files'
+    cat "$WORK_DIR/restore-invalid-profile-policy.out" >&2
+  fi
+fi
+
 rm -f "$invalid_state_backup/networkmanager-profiles.tsv"
 printf 'kernel.kptr_restrict\tMQ==\nkernel.kptr_restrict\tMQ==\n' >"$invalid_state_backup/sysctl-runtime.tsv"
 chmod 0600 "$invalid_state_backup/sysctl-runtime.tsv"
