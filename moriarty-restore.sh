@@ -136,6 +136,9 @@ validate_auxiliary_snapshots() {
       seen_sysctl["$key"]=1
       valid_base64_field "$encoded" ||
         die "invalid sysctl snapshot for $key"
+      decoded_value=$(printf '%s' "$encoded" | base64 -d 2>/dev/null) ||
+        die "invalid sysctl snapshot for $key"
+      [[ -n "$decoded_value" ]] || die "empty sysctl snapshot for $key"
     done <"$file"
   fi
 
