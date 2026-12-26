@@ -1104,7 +1104,7 @@ printf '%s|connection.stable-id|%s' "$uuid" "$(printf 'stable' | base64 -w0)" \
   >"$restore_backup/networkmanager-identity.tsv"
 printf 'kernel.kptr_restrict\t%s' "$(printf '1' | base64 -w0)" \
   >"$restore_backup/sysctl-runtime.tsv"
-printf 'dnscrypt-proxy.service\tenabled\tactive' \
+printf 'dnscrypt-proxy.service\tenabled\tactive\t' \
   >"$restore_backup/systemd-units.tsv"
 chmod 0600 "$restore_backup"/*.tsv
 chown -R root:root "$restore_backup"
@@ -1292,6 +1292,55 @@ if [[ -n "$start_line" && -n "$mask_line" && "$start_line" -lt "$mask_line" ]]; 
   pass 'restore starts an active unit before applying its mask'
 else
   fail 'restore starts an active unit before applying its mask'
+fi
+
+linked_unit_path="$WORK_DIR/linked-dnscrypt-proxy.socket"
+printf '[Unit]\nDescription=Linked test unit\n' >"$linked_unit_path"
+linked_unit_b64=$(printf '%s' "$linked_unit_path" | base64 -w0)
+printf 'dnscrypt-proxy.socket\tlinked\tinactive\t%s' "$linked_unit_b64" >"$invalid_state_backup/systemd-units.tsv"
+chmod 0600 "$invalid_state_backup/systemd-units.tsv"
+: >"$restore_log"
+if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" >"$WORK_DIR/restore-linked-unit.out" 2>&1; then
+  pass 'restore recreates a linked systemd unit from its saved source path'
+else
+  fail 'restore recreates a linked systemd unit from its saved source path'
+  cat "$WORK_DIR/restore-linked-unit.out" >&2
+fi
+disable_line=$(grep -n 'systemctl disable dnscrypt-proxy.socket' "$restore_log" | head -n1 | cut -d: -f1)
+link_line=$(grep -n "systemctl link $linked_unit_path" "$restore_log" | head -n1 | cut -d: -f1)
+if [[ -n "$disable_line" && -n "$link_line" && "$disable_line" -lt "$link_line" ]]; then
+  pass 'restore clears prior enablement before recreating a linked unit'
+else
+  fail 'restore clears prior enablement before recreating a linked unit'
+fi
+
+printf 'dnscrypt-proxy.socket\tlinked-runtime\tinactive\t%s' "$linked_unit_b64" >"$invalid_state_backup/systemd-units.tsv"
+: >"$restore_log"
+if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" >"$WORK_DIR/restore-linked-runtime-unit.out" 2>&1; then
+  pass 'restore recreates a runtime-linked systemd unit'
+else
+  fail 'restore recreates a runtime-linked systemd unit'
+  cat "$WORK_DIR/restore-linked-runtime-unit.out" >&2
+fi
+if grep -q "systemctl link --runtime $linked_unit_path" "$restore_log"; then
+  pass 'restore uses the runtime link scope for linked-runtime units'
+else
+  fail 'restore uses the runtime link scope for linked-runtime units'
+fi
+
+printf 'must-remain-unchanged\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
+printf 'dnscrypt-proxy.socket\tlinked\tinactive' >"$invalid_state_backup/systemd-units.tsv"
+chmod 0600 "$invalid_state_backup/systemd-units.tsv"
+if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" >"$WORK_DIR/restore-linked-no-path.out" 2>&1; then
+  fail 'legacy linked systemd snapshot without a source path is rejected'
+else
+  if [[ "$(cat "$restore_root/etc/avahi/avahi-daemon.conf")" == 'must-remain-unchanged' ]] &&
+    ! grep -q 'Restoring managed files:' "$WORK_DIR/restore-linked-no-path.out"; then
+    pass 'legacy linked systemd snapshot without a source path is rejected'
+  else
+    fail 'legacy linked systemd snapshot without a source path is rejected'
+    cat "$WORK_DIR/restore-linked-no-path.out" >&2
+  fi
 fi
 
 rm -rf "$restore_root" "$restore_backup"
