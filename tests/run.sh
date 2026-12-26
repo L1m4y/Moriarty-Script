@@ -1081,6 +1081,7 @@ printf 'dnscrypt-proxy.service\tenabled\tactive\n' \
   >"$restore_backup/systemd-units.tsv"
 chmod 0600 "$restore_backup"/*.tsv
 chown -R root:root "$restore_backup"
+chmod 0710 "$restore_root/etc/avahi"
 
 if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" \
   "$PROG_DIR/moriarty-restore.sh" --yes \
@@ -1095,6 +1096,12 @@ if [[ "$(cat "$restore_root/etc/avahi/avahi-daemon.conf")" == 'original-avahi' ]
   pass 'real restore restores regular file contents'
 else
   fail 'real restore restores regular file contents'
+fi
+
+if [[ "$(stat -c '%a' "$restore_root/etc/avahi")" == '710' ]]; then
+  pass 'restore preserves permissions on existing parent directories'
+else
+  fail 'restore preserves permissions on existing parent directories'
 fi
 if [[ -L "$restore_root/etc/resolv.conf" &&
   "$(readlink "$restore_root/etc/resolv.conf")" == '/run/systemd/resolve/stub-resolv.conf' ]]; then
@@ -1164,6 +1171,44 @@ else
   else
     fail 'corrupt auxiliary snapshot is rejected before applying files'
     cat "$WORK_DIR/restore-invalid-state.out" >&2
+  fi
+fi
+
+# Invalid systemd states and incomplete NetworkManager rows must be rejected
+# before any managed file is modified.
+printf 'must-remain-unchanged\\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
+printf 'dnscrypt-proxy.service\\tenabled\\tbogus\\n' >"$invalid_state_backup/systemd-units.tsv"
+chmod 0600 "$invalid_state_backup/systemd-units.tsv"
+if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" \
+  "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" \
+  >"$WORK_DIR/restore-invalid-systemd.out" 2>&1; then
+  fail 'invalid systemd snapshot state is rejected before applying files'
+else
+  if [[ "$(cat "$restore_root/etc/avahi/avahi-daemon.conf")" == 'must-remain-unchanged' ]] &&
+    ! grep -q 'Restoring managed files:' "$WORK_DIR/restore-invalid-systemd.out"; then
+    pass 'invalid systemd snapshot state is rejected before applying files'
+  else
+    fail 'invalid systemd snapshot state is rejected before applying files'
+    cat "$WORK_DIR/restore-invalid-systemd.out" >&2
+  fi
+fi
+
+rm -f "$invalid_state_backup/systemd-units.tsv"
+printf '%s|%s|%s|%s\\n' "$uuid" "$(printf '9.9.9.9' | base64 -w0)" "$(printf 'no' | base64 -w0)" "$(printf '' | base64 -w0)" \
+  >"$invalid_state_backup/networkmanager-profiles.tsv"
+chmod 0600 "$invalid_state_backup/networkmanager-profiles.tsv"
+printf 'must-remain-unchanged\\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
+if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" \
+  "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" \
+  >"$WORK_DIR/restore-incomplete-profile.out" 2>&1; then
+  fail 'incomplete NetworkManager profile snapshot is rejected before applying files'
+else
+  if [[ "$(cat "$restore_root/etc/avahi/avahi-daemon.conf")" == 'must-remain-unchanged' ]] &&
+    ! grep -q 'Restoring managed files:' "$WORK_DIR/restore-incomplete-profile.out"; then
+    pass 'incomplete NetworkManager profile snapshot is rejected before applying files'
+  else
+    fail 'incomplete NetworkManager profile snapshot is rejected before applying files'
+    cat "$WORK_DIR/restore-incomplete-profile.out" >&2
   fi
 fi
 
