@@ -114,7 +114,7 @@ validate_auxiliary_snapshots() {
             [[ "$current_enabled" == "$enabled" ]] ||
               die "legacy linked systemd state for $unit cannot be restored without its source path"
           else
-            valid_base64_field "$fragment_b64" ||
+            restore_valid_base64_field "$fragment_b64" ||
               die "invalid linked systemd unit path for $unit"
             decoded_value=$(printf '%s' "$fragment_b64" | base64 -d 2>/dev/null) ||
               die "invalid linked systemd unit path for $unit"
