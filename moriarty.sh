@@ -13,7 +13,7 @@ PROG=${0##*/}
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=lib/restore-policy.sh
 source "$SCRIPT_DIR/lib/restore-policy.sh"
-VERSION='2.4.12'
+VERSION='2.4.13'
 
 PROFILE='balanced'
 PERFORMANCE='none'
