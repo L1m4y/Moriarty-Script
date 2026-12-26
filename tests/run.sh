@@ -802,6 +802,8 @@ done
 : >"$rollback_backup/MANIFEST"
 printf '%s\n' '11111111-1111-1111-1111-111111111111|connection.stable-id|%%%' \
   >"$rollback_backup/networkmanager-identity.tsv"
+printf '%s\n' '11111111-1111-1111-1111-111111111111|OQ==|bm8=||bm8=|YXV0bw==|YXV0bw==|' \
+  >"$rollback_backup/networkmanager-profiles.tsv"
 printf 'kernel.kptr_restrict\tMQ==\n' >"$rollback_backup/sysctl-runtime.tsv"
 printf 'dnscrypt-proxy.service\tenabled\tactive\n' >"$rollback_backup/systemd-units.tsv"
 if PATH="$rollback_bin:$PATH" ROLLBACK_LOG="$rollback_log" \
@@ -817,8 +819,10 @@ if PATH="$rollback_bin:$PATH" ROLLBACK_LOG="$rollback_log" \
 else
   if grep -q 'sysctl -w kernel.kptr_restrict=1' "$rollback_log" &&
     grep -q 'systemctl enable dnscrypt-proxy.service' "$rollback_log" &&
-    grep -q 'systemctl start dnscrypt-proxy.service' "$rollback_log"; then
+    grep -q 'systemctl start dnscrypt-proxy.service' "$rollback_log" &&
+    ! grep -q 'nmcli connection modify' "$rollback_log"; then
     pass 'rollback continues through sysctl and systemd after invalid identity snapshot'
+    pass 'rollback rejects malformed NetworkManager snapshots before replaying profiles'
     pass 'rollback returns failure when an auxiliary snapshot cannot be restored'
   else
     fail 'rollback continues through sysctl and systemd after invalid identity snapshot'
@@ -1387,6 +1391,25 @@ if [[ -z "$(find "$restore_root" -name '.moriarty-restore.*' -print -quit)" ]] &
   pass 'real restore leaves no temporary files behind'
 else
   fail 'real restore leaves no temporary files behind'
+fi
+
+# A unit captured as not-found must be ignored by both systemd restore passes.
+mkdir -p "$restore_root/root"
+notfound_backup=$(mktemp -d "$restore_root/root/moriarty-backup.NOTFOUND.XXXXXX")
+chmod 0700 "$notfound_backup"
+printf '# moriarty-manifest-v2\n' >"$notfound_backup/MANIFEST"
+printf 'avahi-daemon.service\tnot-found\tnot-found\n' >"$notfound_backup/systemd-units.tsv"
+chmod 0600 "$notfound_backup/MANIFEST" "$notfound_backup/systemd-units.tsv"
+: >"$restore_log"
+if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" \
+  "$PROG_DIR/moriarty-restore.sh" --yes "$notfound_backup" >"$WORK_DIR/restore-not-found.out" 2>&1 &&
+  ! grep -Eq 'systemctl (disable|stop) avahi-daemon\.service' "$restore_log" &&
+  ! grep -q 'could not disable missing avahi-daemon.service' "$WORK_DIR/restore-not-found.out"; then
+  pass 'restore skips systemd operations for units captured as not-found'
+else
+  fail 'restore skips systemd operations for units captured as not-found'
+  cat "$restore_log" >&2
+  cat "$WORK_DIR/restore-not-found.out" >&2
 fi
 
 # Corrupt auxiliary state must be rejected before any manifest file is changed.
