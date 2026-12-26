@@ -726,6 +726,8 @@ verify_module_policy() {
     set -e
     if grep -Fq 'install /bin/false' <<<"$output"; then
       report_line 'applied' "modprobe rule active for $module"
+    elif grep -Eq '^[[:space:]]*builtin[[:space:]]+' <<<"$output"; then
+      report_line 'unsupported' "module $module is built in; modprobe rules cannot block it"
     elif grep -Fq 'not found' <<<"$output"; then
       report_line 'unsupported' "module $module is not available on this kernel"
     elif [[ "$rc" -ne 0 ]]; then
@@ -1587,7 +1589,7 @@ dry_run_plan() {
 }
 
 run_check() {
-  local candidate performance path full cfg
+  local candidate performance path full cfg saved_report
   local -a paths=()
   if [[ -n ${MORIARTY_ROOT:-} ]]; then
     [[ -d "$MORIARTY_ROOT" ]] || die "MORIARTY_ROOT is not a directory: $MORIARTY_ROOT"
@@ -1685,8 +1687,14 @@ run_check() {
 
   print_summary
   report_line 'info' "check_errors=$CHECK_ERRORS check_warnings=$CHECK_WARNINGS"
-  cp "$REPORT_FILE" /tmp/moriarty-check-report.txt 2>/dev/null || true
-  log 'Full report copied to /tmp/moriarty-check-report.txt'
+  saved_report=$(mktemp /tmp/moriarty-check-report.XXXXXX) ||
+    die 'cannot create a secure copy of the check report'
+  if cp -- "$REPORT_FILE" "$saved_report"; then
+    log "Full report saved to $saved_report"
+  else
+    rm -f -- "$saved_report"
+    warn 'could not save a persistent copy of the check report'
+  fi
   rm -f -- "$candidate" "$performance"
   if ((CHECK_ERRORS > 0 || SYSCTL_FAILURES > 0)); then
     warn "check found $CHECK_ERRORS error(s) and $SYSCTL_FAILURES mandatory sysctl failure(s)"
