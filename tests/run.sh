@@ -772,7 +772,7 @@ done
 printf '%s\n' '11111111-1111-1111-1111-111111111111|connection.stable-id|%%%' \
   >"$rollback_backup/networkmanager-identity.tsv"
 printf 'kernel.kptr_restrict\tMQ==\n' >"$rollback_backup/sysctl-runtime.tsv"
-printf 'dnscrypt-proxy.service\tenabled\tactive\n' >"$rollback_backup/systemd-units.tsv"
+printf 'dnscrypt-proxy.service\tenabled\tactive' >"$rollback_backup/systemd-units.tsv"
 if PATH="$rollback_bin:$PATH" ROLLBACK_LOG="$rollback_log" \
   bash -c '
     source "$1/moriarty.sh"
@@ -961,7 +961,7 @@ cp "$manifest_snapshot" "$backup/MANIFEST"
 # Malicious manifest path is rejected.
 bad_backup=$(mktemp -d /root/moriarty-backup.BAD.XXXXXX)
 chmod 0700 "$bad_backup"
-printf '# moriarty-manifest-v2\ncreated\t/etc/passwd\t-\n' >"$bad_backup/MANIFEST"
+printf '# moriarty-manifest-v2\ncreated\t/etc/passwd\t-' >"$bad_backup/MANIFEST"
 chmod 0600 "$bad_backup/MANIFEST"
 chown root:root "$bad_backup" "$bad_backup/MANIFEST"
 if assert_exit 1 "$PROG_DIR/moriarty-restore.sh" --dry-run "$bad_backup"; then
@@ -1064,7 +1064,7 @@ printf '# created by test\n' >"$restore_root/etc/sysctl.d/99-moriarty-hardening.
 chmod 0600 "$restore_backup/MANIFEST"
 
 uuid=11111111-1111-1111-1111-111111111111
-printf '%s|%s|%s|%s|%s|%s|%s|%s\n' \
+printf '%s|%s|%s|%s|%s|%s|%s|%s' \
   "$uuid" \
   "$(printf '9.9.9.9' | base64 -w0)" \
   "$(printf 'no' | base64 -w0)" \
@@ -1073,11 +1073,11 @@ printf '%s|%s|%s|%s|%s|%s|%s|%s\n' \
   "$(printf 'auto' | base64 -w0)" \
   "$(printf 'auto' | base64 -w0)" \
   "" >"$restore_backup/networkmanager-profiles.tsv"
-printf '%s|connection.stable-id|%s\n' "$uuid" "$(printf 'stable' | base64 -w0)" \
+printf '%s|connection.stable-id|%s' "$uuid" "$(printf 'stable' | base64 -w0)" \
   >"$restore_backup/networkmanager-identity.tsv"
-printf 'kernel.kptr_restrict\t%s\n' "$(printf '1' | base64 -w0)" \
+printf 'kernel.kptr_restrict\t%s' "$(printf '1' | base64 -w0)" \
   >"$restore_backup/sysctl-runtime.tsv"
-printf 'dnscrypt-proxy.service\tenabled\tactive\n' \
+printf 'dnscrypt-proxy.service\tenabled\tactive' \
   >"$restore_backup/systemd-units.tsv"
 chmod 0600 "$restore_backup"/*.tsv
 chown -R root:root "$restore_backup"
@@ -1157,7 +1157,7 @@ printf '# moriarty-manifest-v2\nmodified\t/etc/avahi/avahi-daemon.conf\t%s\n' \
   "$(sha256sum "$invalid_state_backup/etc/avahi/avahi-daemon.conf" | awk '{print $1}')" \
   >"$invalid_state_backup/MANIFEST"
 chmod 0600 "$invalid_state_backup/MANIFEST"
-printf '%s|connection.stable-id|%s\n' "$uuid" '%%%' >"$invalid_state_backup/networkmanager-identity.tsv"
+printf '%s|connection.stable-id|%s' "$uuid" '%%%' >"$invalid_state_backup/networkmanager-identity.tsv"
 chmod 0600 "$invalid_state_backup/networkmanager-identity.tsv"
 printf 'must-not-change-before-validation\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
 if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" \
