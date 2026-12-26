@@ -119,6 +119,7 @@ validate_auxiliary_snapshots() {
 main() {
   local candidate newest found manifest_version=1
   local -a entries=()
+  local -A seen_paths=()
   local action path checksum extra relative saved parent parent_real
   local entries_file state_file state_mode target temporary lock_file backup_parent
 
@@ -173,6 +174,18 @@ main() {
     exit 0
   fi
 
+  # Acquire the shared apply/restore lock before reading any backup metadata.
+  # This prevents observing a manifest or snapshot while the apply transaction
+  # is still creating or updating it.
+  if ((DRY_RUN == 0)); then
+    ((EUID == 0)) || die "run as root: sudo ./$PROG ${BACKUP_DIR:-}"
+    lock_file="${ROOT_PREFIX}${LOCK_FILE}"
+    install -d -m 0755 -- "$(dirname -- "$lock_file")"
+    exec 9>"$lock_file" 2>/dev/null ||
+      die 'cannot open the Moriarty lock file'
+    flock -n 9 || die 'another Moriarty process (apply or restore) is already running'
+  fi
+
   if [[ -z "$BACKUP_DIR" ]]; then
     newest=''
     for candidate in "$backup_root"/moriarty-backup.*; do
@@ -208,10 +221,6 @@ main() {
   manifest_mode=$(stat -c '%a' "$MANIFEST")
   (((8#$manifest_mode & 077) == 0)) ||
     die 'MANIFEST permissions are too broad; expected 0600 or stricter'
-
-  if ((DRY_RUN == 0)); then
-    ((EUID == 0)) || die "run as root: sudo ./$PROG $BACKUP_DIR"
-  fi
 
   if ((ASSUME_YES == 0 && DRY_RUN == 0)); then
     [[ -t 0 ]] || die 'non-interactive shell: use --yes'
@@ -255,9 +264,10 @@ main() {
     [[ -n "${action:-}" ]] || continue
     [[ "$action" == modified || "$action" == created ]] || die "unknown MANIFEST action: $action"
     allowed_path "$path" || die "MANIFEST path is not allowed: $path"
-    if [[ " ${entries[*]:-} " == *" $path "* ]]; then
+    if [[ -n ${seen_paths["$path"]:-} ]]; then
       die "duplicate MANIFEST path: $path"
     fi
+    seen_paths["$path"]=1
     entries+=("$path")
     if ((manifest_version == 2)); then
       if [[ "$action" == created ]]; then
@@ -317,16 +327,6 @@ main() {
   # Validate snapshot contents before restoring any managed file. Metadata
   # checks alone are not sufficient: malformed payloads must not abort midway.
   validate_auxiliary_snapshots
-
-  # Lock the restore process like the apply process. An isolated test root
-  # keeps its own lock so fixture tests never contend with the host.
-  if ((DRY_RUN == 0)); then
-    lock_file="${ROOT_PREFIX}${LOCK_FILE}"
-    install -d -m 0755 -- "$(dirname -- "$lock_file")"
-    exec 9>"$lock_file" 2>/dev/null ||
-      die 'cannot open the Moriarty lock file'
-    flock -n 9 || die 'another Moriarty process (apply or restore) is already running'
-  fi
 
   log 'Restoring managed files:'
   while IFS=$'\t' read -r action path extra; do
