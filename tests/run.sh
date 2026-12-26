@@ -5,9 +5,13 @@ set -euo pipefail
 PROG_DIR=$(cd -- "$(dirname -- "$0")/.." && pwd)
 PASS=0
 FAIL=0
+CHECK_REPORTS=()
 
 WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/moriarty-tests.XXXXXX")
-cleanup() { rm -rf -- "$WORK_DIR"; }
+cleanup() {
+  (("${#CHECK_REPORTS[@]}" == 0)) || rm -f -- "${CHECK_REPORTS[@]}"
+  rm -rf -- "$WORK_DIR"
+}
 trap cleanup EXIT
 
 pass() {
@@ -437,7 +441,7 @@ clone_check_root() {
 }
 
 run_check_fixture() {
-  local root=$1 output=$2
+  local root=$1 output=$2 report_path
   shift 2
   local rc=0
   env MORIARTY_ROOT="$root" PATH="$check_bin:$PATH" \
@@ -462,6 +466,8 @@ run_check_fixture() {
     FAKE_DNSCRYPT_VERSION="${FAKE_DNSCRYPT_VERSION-2.1.21}" \
     FAKE_BBR_MODULE_PRESENT="${FAKE_BBR_MODULE_PRESENT-0}" \
     bash "$PROG_DIR/moriarty.sh" --check --no-color "$@" >"$output" 2>&1 || rc=$?
+  report_path=$(sed -n 's/^Full report saved to //p' "$output" | tail -n 1)
+  [[ -z "$report_path" ]] || CHECK_REPORTS+=("$report_path")
   return "$rc"
 }
 
@@ -489,7 +495,7 @@ if [[ ! -e "$legacy_report" && ! -L "$legacy_report" ]]; then
   rm -f -- "$legacy_report"
 else
   log 'SKIP: legacy check-report path already exists; preserving it.'
-  : >"$WORK_DIR/check-report-safe.out"
+  run_check_fixture "$check_root" "$WORK_DIR/check-report-safe.out" || true
 fi
 saved_report=$(sed -n 's/^Full report saved to //p' "$WORK_DIR/check-report-safe.out" | tail -n 1)
 if [[ -n "$saved_report" && -f "$saved_report" && "$(stat -c '%a' "$saved_report")" == 600 ]]; then
@@ -504,7 +510,7 @@ if FAKE_MODPROBE_BUILTIN=1 run_check_fixture "$check_root" "$WORK_DIR/check-buil
   saved_report=$(sed -n 's/^Full report saved to //p' "$WORK_DIR/check-builtin.out" | tail -n 1)
   if [[ -n "$saved_report" ]] &&
     grep -q 'module dccp is built in' "$saved_report" &&
-    ! grep -q '[mismatch] module dccp' "$saved_report"; then
+    ! grep -Fq '[mismatch] module dccp' "$saved_report"; then
     pass 'check recognizes kmod builtin output without a false mismatch'
   else
     fail 'check recognizes kmod builtin output without a false mismatch'
