@@ -356,8 +356,6 @@ main() {
       fi
     fi
   done <"$entries_file"
-  rm -f -- "$entries_file"
-
   ((${#entries[@]} > 0)) || warn 'MANIFEST is empty; only runtime state can be restored.'
 
   # Validate auxiliary snapshots when present.
@@ -410,13 +408,8 @@ main() {
         log "  removed  $path"
         ;;
     esac
-  done < <(
-    if ((manifest_version == 2)); then
-      tail -n +2 "$MANIFEST" | tac
-    else
-      tac -- "$MANIFEST"
-    fi
-  )
+  done < <(tac -- "$entries_file")
+  rm -f -- "$entries_file"
 
   # Saved NetworkManager profile fields.
   restore_networkmanager_profiles || warn 'NetworkManager profile restoration was incomplete.'
