@@ -827,6 +827,156 @@ else
   fi
 fi
 
+# DNS takeover must reject competing network/DNS managers before mutation.
+network_guard_bin="$WORK_DIR/network-guard-bin"
+network_guard_root="$WORK_DIR/network-guard-root"
+mkdir -p "$network_guard_bin" "$network_guard_root"
+cat >"$network_guard_bin/systemctl" <<'MOCK'
+#!/usr/bin/env bash
+if [[ "${1:-}" == list-units ]]; then
+  case "${FAKE_ACTIVE_UNIT:-}" in
+    dhcpcd@*.service | netctl@*.service | netctl-auto@*.service)
+      echo "$FAKE_ACTIVE_UNIT"
+      exit 0
+      ;;
+  esac
+  exit 0
+fi
+if [[ "${1:-}" == is-active && "${2:-}" == --quiet ]]; then
+  [[ "${3:-}" == "${FAKE_ACTIVE_UNIT:-}" ]] && exit 0
+  if [[ "${3:-}" == NetworkManager.service && "${FAKE_NM_ACTIVE:-0}" == 1 ]]; then exit 0; fi
+fi
+exit 3
+MOCK
+chmod +x "$network_guard_bin/systemctl"
+for manager in systemd-networkd.service dhcpcd.service connman.service; do
+  if FAKE_ACTIVE_UNIT="$manager" PATH="$network_guard_bin:$PATH" bash -c '
+    source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=1; require_supported_dns_manager
+  ' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
+    fail "DNS takeover rejects active $manager"
+  else
+    pass "DNS takeover rejects active $manager"
+  fi
+done
+if FAKE_ACTIVE_UNIT=dhcpcd@enp9s0.service PATH="$network_guard_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=1; require_supported_dns_manager
+' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
+  fail 'DNS takeover rejects active dhcpcd template instances'
+else
+  pass 'DNS takeover rejects active dhcpcd template instances'
+fi
+mkdir -p "$network_guard_root/etc/iwd"
+printf '[General]\nEnableNetworkConfiguration=true\n' >"$network_guard_root/etc/iwd/main.conf"
+if FAKE_ACTIVE_UNIT=iwd.service PATH="$network_guard_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=1; require_supported_dns_manager
+' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
+  fail 'DNS takeover rejects iwd built-in network configuration'
+else
+  pass 'DNS takeover rejects iwd built-in network configuration'
+fi
+printf '[General]\nEnableNetworkConfiguration=false\n' >"$network_guard_root/etc/iwd/main.conf"
+if FAKE_ACTIVE_UNIT=iwd.service PATH="$network_guard_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=1; require_supported_dns_manager
+' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
+  pass 'iwd remains compatible when built-in network configuration is disabled'
+else
+  fail 'iwd remains compatible when built-in network configuration is disabled'
+fi
+printf '[General] # section comment\nEnableNetworkConfiguration = TRUE # iwd owns DHCP and DNS\n' >"$network_guard_root/etc/iwd/main.conf"
+if FAKE_ACTIVE_UNIT=iwd.service PATH="$network_guard_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=1; require_supported_dns_manager
+' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
+  fail 'iwd parser handles comments and case-insensitive true'
+else
+  pass 'iwd parser handles comments and case-insensitive true'
+fi
+printf '[General]\nEnableNetworkConfiguration=true\nEnableNetworkConfiguration=false\n' >"$network_guard_root/etc/iwd/main.conf"
+if FAKE_ACTIVE_UNIT=iwd.service PATH="$network_guard_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=1; require_supported_dns_manager
+' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
+  pass 'iwd parser honors the last network-configuration setting'
+else
+  fail 'iwd parser honors the last network-configuration setting'
+fi
+if PATH="$network_guard_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=0; require_supported_dns_manager
+' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
+  fail 'DNS takeover requires active NetworkManager when network changes are enabled'
+else
+  pass 'DNS takeover requires active NetworkManager when network changes are enabled'
+fi
+
+# NetworkManager snapshots are private and published only after successful capture.
+capture_bin="$WORK_DIR/capture-bin"
+capture_backup="$WORK_DIR/capture-backup"
+mkdir -p "$capture_bin" "$capture_backup"
+cat >"$capture_bin/nmcli" <<'MOCK'
+#!/usr/bin/env bash
+if [[ "${1:-}" == -t ]]; then
+  [[ "${FAKE_NM_LIST_FAIL:-0}" != 1 ]] || exit 1
+  printf '%s\n' '11111111-1111-1111-1111-111111111111:802-3-ethernet'
+elif [[ "${1:-}" == -g ]]; then
+  case "${2:-}" in
+    ipv4.ignore-auto-dns | ipv6.ignore-auto-dns) printf '%s\n' no ;;
+    ipv4.method | ipv6.method) printf '%s\n' auto ;;
+  esac
+fi
+MOCK
+chmod +x "$capture_bin/nmcli"
+if PATH="$capture_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"
+  trap cleanup_temps EXIT
+  BACKUP_DIR="$2"
+  FORCE_PROFILE_IDENTITY=1
+  capture_networkmanager_profiles
+  capture_networkmanager_identity
+  validate_networkmanager_snapshots
+' _ "$PROG_DIR" "$capture_backup" &&
+  [[ "$(stat -c %a "$capture_backup/networkmanager-profiles.tsv")" == 600 ]] &&
+  [[ "$(stat -c %a "$capture_backup/networkmanager-identity.tsv")" == 600 ]] &&
+  [[ -z "$(find "$capture_backup" -maxdepth 1 -name '.networkmanager-*' -print -quit)" ]]; then
+  pass 'NetworkManager snapshots are private, validated and atomically published'
+else
+  fail 'NetworkManager snapshots are private, validated and atomically published'
+fi
+capture_failed="$WORK_DIR/capture-failed"
+mkdir -p "$capture_failed"
+if FAKE_NM_LIST_FAIL=1 PATH="$capture_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"
+  trap cleanup_temps EXIT
+  BACKUP_DIR="$2"
+  capture_networkmanager_profiles
+' _ "$PROG_DIR" "$capture_failed" >/dev/null 2>&1; then
+  fail 'failed NetworkManager capture leaves no partial snapshot'
+elif [[ ! -e "$capture_failed/networkmanager-profiles.tsv" ]] &&
+  [[ -z "$(find "$capture_failed" -maxdepth 1 -name '.networkmanager-*' -print -quit)" ]]; then
+  pass 'failed NetworkManager capture leaves no partial snapshot'
+else
+  fail 'failed NetworkManager capture leaves no partial snapshot'
+fi
+
+# Captured snapshots are validated before dependency installation or host changes.
+profile_capture_line=$(grep -n '^ *capture_networkmanager_profiles$' "$PROG_DIR/moriarty.sh" | tail -n1 | cut -d: -f1)
+identity_capture_line=$(grep -n '^ *capture_networkmanager_identity$' "$PROG_DIR/moriarty.sh" | tail -n1 | cut -d: -f1)
+snapshot_validation_line=$(grep -n 'validate_networkmanager_snapshots ||' "$PROG_DIR/moriarty.sh" | cut -d: -f1)
+pacman_line_for_snapshots=$(grep -n 'pacman -S --needed --noconfirm dnscrypt-proxy bind' "$PROG_DIR/moriarty.sh" | cut -d: -f1)
+if [[ -n "$profile_capture_line" && -n "$identity_capture_line" && -n "$snapshot_validation_line" && -n "$pacman_line_for_snapshots" &&
+  "$profile_capture_line" -lt "$identity_capture_line" && "$identity_capture_line" -lt "$snapshot_validation_line" &&
+  "$snapshot_validation_line" -lt "$pacman_line_for_snapshots" ]]; then
+  pass 'captured NetworkManager snapshots are validated before dependency and host changes'
+else
+  fail 'captured NetworkManager snapshots are validated before dependency and host changes'
+fi
+
+service_capture_line=$(grep -n 'capture_service_state' "$PROG_DIR/moriarty.sh" | tail -n1 | cut -d: -f1)
+metadata_preflight_line=$(grep -n 'verify_resolver_metadata "$dnscrypt_candidate"' "$PROG_DIR/moriarty.sh" | cut -d: -f1)
+if [[ -n "$pacman_line_for_snapshots" && -n "$service_capture_line" && -n "$metadata_preflight_line" &&
+  "$pacman_line_for_snapshots" -lt "$service_capture_line" && "$service_capture_line" -lt "$metadata_preflight_line" ]]; then
+  pass 'systemd service state is captured after dependency installation and before DNS preflight'
+else
+  fail 'systemd service state is captured after dependency installation and before DNS preflight'
+fi
+
 # Apply and restore must share one lock.
 apply_lock=$(grep -m1 '^LOCK_FILE=' "$PROG_DIR/moriarty.sh" | cut -d= -f2-)
 restore_lock=$(grep -m1 '^LOCK_FILE=' "$PROG_DIR/moriarty-restore.sh" | cut -d= -f2-)
