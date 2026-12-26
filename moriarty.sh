@@ -160,16 +160,30 @@ iwd_network_configuration_enabled() {
   config=$(hostpath /etc/iwd/main.conf)
   [[ -f "$config" ]] || return 1
   awk '
-    /^[[:space:]]*#/ { next }
-    /^[[:space:]]*\[General\][[:space:]]*$/ { general=1; next }
-    /^[[:space:]]*\[/ { general=0 }
-    general {
-      line=tolower($0)
+    {
+      line=$0
       sub(/[[:space:]]*#.*/, "", line)
-      if (line ~ /^[[:space:]]*enablenetworkconfiguration[[:space:]]*=[[:space:]]*(true|yes|1)[[:space:]]*$/) enabled=1
+      if (line ~ /^[[:space:]]*\[General\][[:space:]]*$/) {
+        general=1
+        next
+      }
+      if (line ~ /^[[:space:]]*\[/) {
+        general=0
+        next
+      }
+      if (general && line ~ /^[[:space:]]*EnableNetworkConfiguration[[:space:]]*=/) {
+        sub(/^[^=]*=/, "", line)
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+        value=tolower(line)
+      }
     }
-    END { exit !enabled }
+    END { exit !(value == "true" || value == "yes" || value == "1") }
   ' "$config"
+}
+has_active_network_manager_instance() {
+  local active_units
+  active_units=$(systemctl list-units --type=service --state=active --no-legend 'dhcpcd@*.service' 'netctl@*.service' 'netctl-auto@*.service' 2>/dev/null) || return 1
+  [[ -n "$active_units" ]]
 }
 
 # DNS takeover is supported only when NetworkManager owns network configuration.
@@ -180,6 +194,9 @@ require_supported_dns_manager() {
       die "$unit is active; stop the competing network manager or use --skip-dns"
     fi
   done
+  if has_active_network_manager_instance; then
+    die 'an active dhcpcd/netctl service instance is running; stop it or use --skip-dns'
+  fi
   if systemctl is-active --quiet iwd.service && iwd_network_configuration_enabled; then
     die 'iwd has EnableNetworkConfiguration=true; disable its built-in network configuration or use --skip-dns'
   fi
