@@ -58,7 +58,7 @@ restore_networkmanager_profiles() {
   }
   while IFS='|' read -r uuid dns4_b64 ignore4_b64 dns6_b64 ignore6_b64 _ _ _ || [[ -n "${uuid:-}${dns4_b64:-}${ignore4_b64:-}${dns6_b64:-}${ignore6_b64:-}" ]]; do
     [[ -n "$uuid" ]] || continue
-    if [[ ! "$uuid" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+    if [[ ! "$uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
       warn "invalid UUID in profile backup: $uuid"
       status=1
       continue
@@ -103,7 +103,7 @@ restore_networkmanager_identity() {
   }
   while IFS='|' read -r uuid field value_b64 || [[ -n "${uuid:-}${field:-}${value_b64:-}" ]]; do
     [[ -n "$uuid" ]] || continue
-    if [[ ! "$uuid" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+    if [[ ! "$uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
       warn "invalid UUID in identity backup: $uuid"
       status=1
       continue
