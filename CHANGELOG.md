@@ -12,7 +12,8 @@
   refresh every 72 hours; on failed refresh, a signature-valid cached source
   remains a startup fallback even when stale.
 - Refuse DNS takeover when competing network managers are active, including
-  systemd-networkd, dhcpcd/netctl instances, ConnMan and iwd's built-in network configuration.
+  systemd-networkd, dhcpcd/netctl instances, ConnMan, and iwd's built-in
+  network configuration.
 - Validate captured NetworkManager snapshots before apply begins and again before
   either rollback helper replays them; malformed or truncated state cannot
   partially modify profiles.
@@ -20,9 +21,9 @@
   publish them only after capture completes.
 - Skip systemd operations for units recorded as not-found, avoiding false
   rollback failures for optional services absent at backup time.
-- Add regression coverage for DNS cache policy, bounded resolver lookup,
-  competing network managers, malformed NetworkManager rollback and missing
-  systemd units.
+- Add regression coverage for bounded package and resolver downloads,
+  DNS cache freshness, manager conflicts, atomic snapshot capture and
+  validation, malformed rollback data, and not-found systemd units.
 
 ## 2.4.13
 
