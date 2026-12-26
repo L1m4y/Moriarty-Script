@@ -175,8 +175,6 @@ restore_systemd_states() {
       status=1
       continue
     fi
-      continue
-    fi
     current_enabled=$(systemctl is-enabled "$unit" 2>/dev/null || true)
     case "$current_enabled" in
       masked | masked-runtime)
