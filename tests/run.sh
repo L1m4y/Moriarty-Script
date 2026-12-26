@@ -957,6 +957,7 @@ restore_bad_manifest 'altered symlink target is rejected' \
   $'modified\t/etc/resolv.conf\tlink:'"$(printf '/tmp/wrong' | base64 -w0)"
 
 # Symlink checksum comparison must preserve trailing newlines in the target.
+rm -f "$backup/etc/resolv.conf"
 newline_target=$'/tmp/restore-target\n'
 ln -s "$newline_target" "$backup/etc/resolv.conf"
 link_checksum=$(readlink -- "$backup/etc/resolv.conf" | base64 -w0)
