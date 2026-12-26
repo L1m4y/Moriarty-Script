@@ -223,15 +223,25 @@ restore_systemd_states() {
             ;;
         esac
         if [[ "$enabled" == linked-runtime ]]; then
-          run systemctl link --runtime "$fragment_path" || {
+          if run systemctl link --runtime "$fragment_path"; then
+            run systemctl daemon-reload || {
+              warn "could not reload systemd after restoring $unit"
+              status=1
+            }
+          else
             warn "could not restore runtime link for $unit"
             status=1
-          }
+          fi
         else
-          run systemctl link "$fragment_path" || {
+          if run systemctl link "$fragment_path"; then
+            run systemctl daemon-reload || {
+              warn "could not reload systemd after restoring $unit"
+              status=1
+            }
+          else
             warn "could not restore link for $unit"
             status=1
-          }
+          fi
         fi
         continue
         ;;
