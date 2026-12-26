@@ -2168,8 +2168,9 @@ printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
  "$PROG_DIR/moriarty.sh" | tail -n1 | cut -d: -f1)
 snapshot_validation_line=$(grep -n 'validate_networkmanager_snapshots ||' "$PROG_DIR/moriarty.sh" | cut -d: -f1)
 pacman_line_for_snapshots=$(grep -n 'pacman -S --needed --noconfirm dnscrypt-proxy bind' "$PROG_DIR/moriarty.sh" | cut -d: -f1)
-if [[ -n "$profile_capture_line" && -n "$snapshot_validation_line" && -n "$pacman_line_for_snapshots" &&
-  "$profile_capture_line" -lt "$snapshot_validation_line" && "$snapshot_validation_line" -lt "$pacman_line_for_snapshots" ]]; then
+if [[ -n "$profile_capture_line" && -n "$identity_capture_line" && -n "$snapshot_validation_line" && -n "$pacman_line_for_snapshots" &&
+  "$profile_capture_line" -lt "$identity_capture_line" && "$identity_capture_line" -lt "$snapshot_validation_line" &&
+  "$snapshot_validation_line" -lt "$pacman_line_for_snapshots" ]]; then
   pass 'captured NetworkManager snapshots are validated before dependency and host changes'
 else
   fail 'captured NetworkManager snapshots are validated before dependency and host changes'
