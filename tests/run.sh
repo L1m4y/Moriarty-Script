@@ -867,15 +867,24 @@ lock_root=$(mktemp -d "$WORK_DIR/restore-lock-root.XXXXXX")
 mkdir -p "$lock_root/root" "$lock_root/run/lock"
 lock_backup=$(mktemp -d "$lock_root/root/moriarty-backup.LOCK.XXXXXX")
 chmod 0700 "$lock_backup"
-if (
-  exec 8>"$lock_root/run/lock/moriarty.lock"
-  flock -n 8 || exit 2
-  if MORIARTY_ROOT="$lock_root" "$PROG_DIR/moriarty-restore.sh" --yes >"$WORK_DIR/restore-locked.out" 2>&1; then
-    exit 1
-  fi
+lock_ready="$WORK_DIR/restore-lock.ready"
+flock -n "$lock_root/run/lock/moriarty.lock" -c "touch '$lock_ready'; sleep 2" &
+lock_pid=$!
+for ((attempt = 0; attempt < 100; attempt++)); do
+  [[ -e "$lock_ready" ]] && break
+  sleep 0.02
+done
+restore_status=0
+if [[ -e "$lock_ready" ]]; then
+  MORIARTY_ROOT="$lock_root" "$PROG_DIR/moriarty-restore.sh" --yes >"$WORK_DIR/restore-locked.out" 2>&1 ||
+    restore_status=$?
+else
+  restore_status=1
+fi
+wait "$lock_pid" || true
+if ((restore_status != 0)) &&
   grep -q 'another Moriarty process' "$WORK_DIR/restore-locked.out" &&
-    ! grep -q 'MANIFEST is missing' "$WORK_DIR/restore-locked.out"
-); then
+  ! grep -q 'MANIFEST is missing' "$WORK_DIR/restore-locked.out"; then
   pass 'restore acquires the lock before inspecting backup metadata'
 else
   fail 'restore acquires the lock before inspecting backup metadata'
