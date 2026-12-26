@@ -70,7 +70,7 @@ valid_base64_field() {
 }
 
 validate_auxiliary_snapshots() {
-  local file key unit enabled active fragment_b64 current_enabled tab decoded_value
+  local file key unit enabled active fragment_b64 current_enabled tab decoded_value encoded
   local -A seen_sysctl=() seen_units=()
   tab=$(printf '\011')
 

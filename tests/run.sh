@@ -881,6 +881,16 @@ if PATH="$network_guard_bin:$PATH" bash -c '
   fail 'DNS takeover requires active NetworkManager when network changes are enabled'
 else pass 'DNS takeover requires active NetworkManager when network changes are enabled'; fi
 
+pacman_line=$(grep -n 'pacman -S --needed --noconfirm dnscrypt-proxy bind' "$PROG_DIR/moriarty.sh" | cut -d: -f1)
+service_capture_line=$(grep -n 'capture_service_state' "$PROG_DIR/moriarty.sh" | tail -n1 | cut -d: -f1)
+metadata_preflight_line=$(grep -n 'verify_resolver_metadata "$dnscrypt_candidate"' "$PROG_DIR/moriarty.sh" | cut -d: -f1)
+if [[ -n "$pacman_line" && -n "$service_capture_line" && -n "$metadata_preflight_line" &&
+  "$pacman_line" -lt "$service_capture_line" && "$service_capture_line" -lt "$metadata_preflight_line" ]]; then
+  pass 'systemd service state is captured after dependency installation and before DNS preflight'
+else
+  fail 'systemd service state is captured after dependency installation and before DNS preflight'
+fi
+
 # Apply and restore must share one lock.
 apply_lock=$(grep -m1 '^LOCK_FILE=' "$PROG_DIR/moriarty.sh" | cut -d= -f2-)
 restore_lock=$(grep -m1 '^LOCK_FILE=' "$PROG_DIR/moriarty-restore.sh" | cut -d= -f2-)

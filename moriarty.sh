@@ -1914,7 +1914,6 @@ main() {
   performance="$BACKUP_DIR/performance-candidate.conf"
   dnscrypt_candidate="$BACKUP_DIR/dnscrypt-proxy-preflight.toml"
   build_sysctl_candidate "$candidate"
-  capture_service_state
   if ! ((SKIP_NETWORK)); then
     if ! ((SKIP_DNS)) || { ((FORCE_PROFILE_IDENTITY)) && ! ((SKIP_IDENTITY)); }; then
       capture_networkmanager_profiles
@@ -1934,6 +1933,10 @@ main() {
     require_command dig
     ok 'dnscrypt-proxy and bind are installed'
   fi
+
+  # Capture after package installation so newly installed units are recorded as
+  # disabled/inactive rather than not-found and can be restored on rollback.
+  capture_service_state
 
   # Verify signed resolver metadata before any Moriarty-managed host changes.
   if ! ((SKIP_DNS)); then
