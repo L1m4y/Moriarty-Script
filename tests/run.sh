@@ -9,7 +9,9 @@ CHECK_REPORTS=()
 
 WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/moriarty-tests.XXXXXX")
 cleanup() {
-  (("${#CHECK_REPORTS[@]}" == 0)) || rm -f -- "${CHECK_REPORTS[@]}"
+  if ((${#CHECK_REPORTS[@]} > 0)); then
+    rm -f -- "${CHECK_REPORTS[@]}"
+  fi
   rm -rf -- "$WORK_DIR"
 }
 trap cleanup EXIT
@@ -379,7 +381,7 @@ cat >"$check_bin/modprobe" <<'MOCK'
 #!/usr/bin/env bash
 module=${!#:-}
 if [[ ${FAKE_MODPROBE_BUILTIN:-0} == 1 ]]; then
-  printf 'builtin %s\\n' "$module"
+  printf 'builtin %s\n' "$module"
   exit 0
 fi
 if [[ ${FAKE_MODPROBE_UNBLOCKED:-0} == 1 ]]; then
@@ -483,7 +485,7 @@ fi
 legacy_report=/tmp/moriarty-check-report.txt
 report_marker="$WORK_DIR/report-marker"
 if [[ ! -e "$legacy_report" && ! -L "$legacy_report" ]]; then
-  printf 'keep-this-content\\n' >"$report_marker"
+  printf 'keep-this-content\n' >"$report_marker"
   ln -s "$report_marker" "$legacy_report"
   if run_check_fixture "$check_root" "$WORK_DIR/check-report-safe.out" &&
     [[ "$(cat "$report_marker")" == 'keep-this-content' ]]; then
@@ -868,7 +870,7 @@ chmod 0700 "$lock_backup"
 if (
   exec 8>"$lock_root/run/lock/moriarty.lock"
   flock -n 8
-  if MORIARTY_ROOT="$lock_root" "$PROG_DIR/moriarty-restore.sh" --yes "$lock_backup" \\
+  if MORIARTY_ROOT="$lock_root" "$PROG_DIR/moriarty-restore.sh" --yes "$lock_backup" \
     >"$WORK_DIR/restore-locked.out" 2>&1; then
     exit 1
   fi
