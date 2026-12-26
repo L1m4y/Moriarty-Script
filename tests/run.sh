@@ -973,7 +973,6 @@ else
   fail 'symlink checksum distinguishes different trailing newlines'
 fi
 rm -f "$backup/etc/resolv.conf"
-  $'modified\t/etc/resolv.conf\tlink:'"$(printf '/tmp/wrong' | base64 -w0)"
 cp "$manifest_snapshot" "$backup/MANIFEST"
 
 # Malicious manifest path is rejected.
