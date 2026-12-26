@@ -368,6 +368,12 @@ else
   printf '%s\n' quad9-dnscrypt-ip4-nofilter-pri dns.digitale-gesellschaft.ch
 fi
 MOCK
+cat >"$check_bin/timeout" <<'MOCK'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${FAKE_TIMEOUT_LOG:?}"
+shift
+exec "$@"
+MOCK
 cat >"$check_bin/modinfo" <<'MOCK'
 #!/usr/bin/env bash
 if [[ "${FAKE_BBR_MODULE_PRESENT:-0}" == 1 &&
@@ -466,6 +472,7 @@ run_check_fixture() {
     FAKE_DNSCRYPT_LIST_FAIL="${FAKE_DNSCRYPT_LIST_FAIL-0}" \
     FAKE_DNSCRYPT_LIST_DROP="${FAKE_DNSCRYPT_LIST_DROP-0}" \
     FAKE_DNSCRYPT_VERSION="${FAKE_DNSCRYPT_VERSION-2.1.21}" \
+    FAKE_TIMEOUT_LOG="${FAKE_TIMEOUT_LOG:-$WORK_DIR/timeout.log}" \
     FAKE_BBR_MODULE_PRESENT="${FAKE_BBR_MODULE_PRESENT-0}" \
     bash "$PROG_DIR/moriarty.sh" --check --no-color "$@" >"$output" 2>&1 || rc=$?
   report_path=$(sed -n 's/^Full report saved to //p' "$output" | tail -n 1)
@@ -667,6 +674,39 @@ else
   fail 'check fails when resolver metadata cannot be enumerated'
 fi
 
+timeout_log="$WORK_DIR/resolver-timeout.log"
+: >"$timeout_log"
+if FAKE_TIMEOUT_LOG="$timeout_log" run_check_fixture "$check_root" "$WORK_DIR/check-resolver-timeout.out" &&
+  grep -Eq '^30 dnscrypt-proxy -list -config ' "$timeout_log"; then
+  pass 'resolver metadata lookup is bounded by a 30-second timeout'
+else
+  fail 'resolver metadata lookup is bounded by a 30-second timeout'
+  cat "$timeout_log" >&2
+fi
+
+dnscrypt_config_test="$WORK_DIR/dnscrypt-config.toml"
+if FAKE_DNSCRYPT_VERSION=2.1.21 PATH="$check_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  build_dnscrypt_config "$2"
+' _ "$PROG_DIR" "$dnscrypt_config_test" &&
+  grep -Fq 'refresh_delay = 72' "$dnscrypt_config_test" &&
+  grep -Fq 'cache_ttl = 168' "$dnscrypt_config_test"; then
+  pass 'DNS resolver metadata uses a 72-hour refresh and 168-hour signed-cache TTL'
+else
+  fail 'DNS resolver metadata uses a 72-hour refresh and 168-hour signed-cache TTL'
+fi
+
+dns_preflight_line=$(grep -n 'verify_resolver_metadata "$dnscrypt_candidate"' "$PROG_DIR/moriarty.sh" | cut -d: -f1)
+transaction_line=$(grep -n 'CHANGES_STARTED=1' "$PROG_DIR/moriarty.sh" | tail -n1 | cut -d: -f1)
+sysctl_apply_line=$(grep -n 'apply_sysctl_profile "$candidate"' "$PROG_DIR/moriarty.sh" | cut -d: -f1)
+if [[ -n "$dns_preflight_line" && -n "$transaction_line" && -n "$sysctl_apply_line" &&
+  "$dns_preflight_line" -lt "$transaction_line" && "$transaction_line" -lt "$sysctl_apply_line" ]]; then
+  pass 'DNS metadata preflight completes before host configuration changes'
+else
+  fail 'DNS metadata preflight completes before host configuration changes'
+fi
+
 if ! FAKE_DNSCRYPT_LIST_DROP=1 run_check_fixture "$check_root" "$WORK_DIR/check-resolver-drop.out" &&
   grep -q 'does not satisfy the configured resolver filters' "$WORK_DIR/check-resolver-drop.out"; then
   pass 'check fails when a pinned resolver stops satisfying filters'
@@ -771,6 +811,7 @@ done
 : >"$rollback_backup/MANIFEST"
 printf '%s\n' '11111111-1111-1111-1111-111111111111|connection.stable-id|%%%' \
   >"$rollback_backup/networkmanager-identity.tsv"
+printf '%s\n' '11111111-1111-1111-1111-111111111111|OQ==|eWVz||eWVz|YXV0bw==|YXV0bw==|' >"$rollback_backup/networkmanager-profiles.tsv"
 printf 'kernel.kptr_restrict\tMQ==\n' >"$rollback_backup/sysctl-runtime.tsv"
 printf 'dnscrypt-proxy.service\tenabled\tactive\n' >"$rollback_backup/systemd-units.tsv"
 if PATH="$rollback_bin:$PATH" ROLLBACK_LOG="$rollback_log" \
@@ -786,8 +827,10 @@ if PATH="$rollback_bin:$PATH" ROLLBACK_LOG="$rollback_log" \
 else
   if grep -q 'sysctl -w kernel.kptr_restrict=1' "$rollback_log" &&
     grep -q 'systemctl enable dnscrypt-proxy.service' "$rollback_log" &&
-    grep -q 'systemctl start dnscrypt-proxy.service' "$rollback_log"; then
+    grep -q 'systemctl start dnscrypt-proxy.service' "$rollback_log" &&
+    ! grep -q 'nmcli connection modify' "$rollback_log"; then
     pass 'rollback continues through sysctl and systemd after invalid identity snapshot'
+    pass 'rollback rejects malformed NetworkManager snapshots before replaying profiles'
     pass 'rollback returns failure when an auxiliary snapshot cannot be restored'
   else
     fail 'rollback continues through sysctl and systemd after invalid identity snapshot'
@@ -795,6 +838,48 @@ else
     cat "$WORK_DIR/rollback.out" >&2
   fi
 fi
+
+# DNS takeover must reject competing network/DNS managers before mutation.
+network_guard_bin="$WORK_DIR/network-guard-bin"
+network_guard_root="$WORK_DIR/network-guard-root"
+mkdir -p "$network_guard_bin" "$network_guard_root"
+cat >"$network_guard_bin/systemctl" <<'MOCK'
+#!/usr/bin/env bash
+if [[ "${1:-}" == is-active && "${2:-}" == --quiet ]]; then
+  [[ "${3:-}" == "${FAKE_ACTIVE_UNIT:-}" ]] && exit 0
+  if [[ "${3:-}" == NetworkManager.service && "${FAKE_NM_ACTIVE:-0}" == 1 ]]; then exit 0; fi
+fi
+exit 3
+MOCK
+chmod +x "$network_guard_bin/systemctl"
+if FAKE_ACTIVE_UNIT=systemd-networkd.service PATH="$network_guard_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=1; require_supported_dns_manager
+' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
+  fail 'DNS takeover rejects active systemd-networkd'
+else pass 'DNS takeover rejects active systemd-networkd'; fi
+if FAKE_ACTIVE_UNIT=dhcpcd.service PATH="$network_guard_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=1; require_supported_dns_manager
+' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
+  fail 'DNS takeover rejects active dhcpcd'
+else pass 'DNS takeover rejects active dhcpcd'; fi
+mkdir -p "$network_guard_root/etc/iwd"
+printf '[General]\nEnableNetworkConfiguration=true\n' >"$network_guard_root/etc/iwd/main.conf"
+if FAKE_ACTIVE_UNIT=iwd.service PATH="$network_guard_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=1; require_supported_dns_manager
+' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
+  fail 'DNS takeover rejects iwd built-in network configuration'
+else pass 'DNS takeover rejects iwd built-in network configuration'; fi
+printf '[General]\nEnableNetworkConfiguration=false\n' >"$network_guard_root/etc/iwd/main.conf"
+if FAKE_ACTIVE_UNIT=iwd.service PATH="$network_guard_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=1; require_supported_dns_manager
+' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
+  pass 'iwd remains compatible when used without built-in network configuration'
+else fail 'iwd remains compatible when used without built-in network configuration'; fi
+if PATH="$network_guard_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=0; require_supported_dns_manager
+' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
+  fail 'DNS takeover requires active NetworkManager when network changes are enabled'
+else pass 'DNS takeover requires active NetworkManager when network changes are enabled'; fi
 
 # Apply and restore must share one lock.
 apply_lock=$(grep -m1 '^LOCK_FILE=' "$PROG_DIR/moriarty.sh" | cut -d= -f2-)
@@ -1190,6 +1275,23 @@ if [[ -z "$(find "$restore_root" -name '.moriarty-restore.*' -print -quit)" ]] &
   pass 'real restore leaves no temporary files behind'
 else
   fail 'real restore leaves no temporary files behind'
+fi
+
+# A unit captured as not-found must be ignored by both systemd restore passes.
+notfound_backup=$(mktemp -d "$restore_root/root/moriarty-backup.NOTFOUND.XXXXXX")
+chmod 0700 "$notfound_backup"
+printf '# moriarty-manifest-v2\n' >"$notfound_backup/MANIFEST"
+printf 'avahi-daemon.service\tnot-found\tnot-found\n' >"$notfound_backup/systemd-units.tsv"
+chmod 0600 "$notfound_backup/MANIFEST" "$notfound_backup/systemd-units.tsv"
+: >"$restore_log"
+if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" \
+  "$PROG_DIR/moriarty-restore.sh" --yes "$notfound_backup" >"$WORK_DIR/restore-not-found.out" 2>&1 &&
+  ! grep -Eq 'systemctl (disable|stop) avahi-daemon\.service' "$restore_log" &&
+  ! grep -q 'could not disable missing avahi-daemon.service' "$WORK_DIR/restore-not-found.out"; then
+  pass 'restore skips systemd operations for units captured as not-found'
+else
+  fail 'restore skips systemd operations for units captured as not-found'
+  cat "$restore_log" >&2; cat "$WORK_DIR/restore-not-found.out" >&2
 fi
 
 # Corrupt auxiliary state must be rejected before any manifest file is changed.

@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.4.14
+
+### Fixed
+- Resolver metadata is preflighted after dependency installation but before any
+  Moriarty-managed host configuration changes; enumeration remains bounded by
+  a 30-second timeout.
+- Explicitly retain the signed resolver-list cache for up to 168 hours while
+  attempting refreshes every 72 hours, allowing fallback during temporary
+  captive-portal or offline conditions.
+- Refuse DNS takeover when competing network managers are active, including
+  systemd-networkd, dhcpcd, ConnMan and iwd's built-in network configuration.
+- Validate both NetworkManager snapshots before either rollback helper replays
+  them; malformed or truncated state can no longer partially modify profiles.
+- Write NetworkManager snapshots to private temporary files and atomically
+  publish them only after capture completes.
+- Skip systemd operations for units recorded as not-found, avoiding false
+  rollback failures for optional services absent at backup time.
+- Add regression coverage for DNS cache policy, bounded resolver lookup,
+  competing network managers, malformed NetworkManager rollback and missing
+  systemd units.
+
 ## 2.4.13
 
 ### Fixed

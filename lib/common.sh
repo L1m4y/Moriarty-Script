@@ -44,6 +44,63 @@ run() {
   fi
 }
 
+restore_valid_base64_field() {
+  local encoded=$1 roundtrip
+  [[ "$encoded" =~ ^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$ ]] || return 1
+  roundtrip=$(printf '%s' "$encoded" | base64 -d 2>/dev/null | base64 -w0) || return 1
+  [[ "$roundtrip" == "$encoded" ]]
+}
+
+# Validate both NetworkManager snapshots before either one is replayed.
+validate_networkmanager_snapshots() {
+  local file uuid dns4 ignore4 dns6 ignore6 encoded decoded_value field row_key
+  local -A seen_profiles=() seen_identity=()
+  file="$BACKUP_DIR/networkmanager-profiles.tsv"
+  if [[ -f "$file" ]]; then
+    awk -F '|' 'NF != 8 { bad=1 } END { exit bad }' "$file" || {
+      warn 'malformed NetworkManager profile snapshot: expected 8 fields'; return 1;
+    }
+    while IFS='|' read -r uuid dns4 ignore4 dns6 ignore6 _ _ _ ||
+      [[ -n "${uuid:-}${dns4:-}${ignore4:-}${dns6:-}${ignore6:-}" ]]; do
+      if [[ -z "${uuid:-}" ]] || [[ ! "$uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+        warn 'invalid UUID in NetworkManager profile snapshot'; return 1
+      fi
+      if [[ -n ${seen_profiles[$uuid]:-} ]]; then
+        warn "duplicate NetworkManager profile snapshot: $uuid"; return 1
+      fi
+      seen_profiles["$uuid"]=1
+      for encoded in "$dns4" "$ignore4" "$dns6" "$ignore6"; do
+        if ! restore_valid_base64_field "$encoded"; then
+          warn "invalid base64 value in NetworkManager profile snapshot for $uuid"; return 1
+        fi
+      done
+      decoded_value=$(printf '%s' "$ignore4" | base64 -d 2>/dev/null) || { warn "invalid IPv4 DNS policy for $uuid"; return 1; }
+      if [[ "$decoded_value" != yes && "$decoded_value" != no ]]; then warn "invalid IPv4 DNS policy for $uuid"; return 1; fi
+      decoded_value=$(printf '%s' "$ignore6" | base64 -d 2>/dev/null) || { warn "invalid IPv6 DNS policy for $uuid"; return 1; }
+      if [[ "$decoded_value" != yes && "$decoded_value" != no ]]; then warn "invalid IPv6 DNS policy for $uuid"; return 1; fi
+    done <"$file"
+  fi
+  file="$BACKUP_DIR/networkmanager-identity.tsv"
+  if [[ -f "$file" ]]; then
+    awk -F '|' 'NF != 3 { bad=1 } END { exit bad }' "$file" || {
+      warn 'malformed NetworkManager identity snapshot: expected 3 fields'; return 1;
+    }
+    while IFS='|' read -r uuid field encoded || [[ -n "${uuid:-}${field:-}${encoded:-}" ]]; do
+      if [[ -z "${uuid:-}" ]] || [[ ! "$uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+        warn 'invalid UUID in NetworkManager identity snapshot'; return 1
+      fi
+      if ! restore_networkmanager_identity_field_allowed "$field"; then
+        warn "unexpected NetworkManager field in identity backup: $field"; return 1
+      fi
+      row_key="$uuid|$field"
+      if [[ -n ${seen_identity[$row_key]:-} ]]; then warn "duplicate NetworkManager identity snapshot: $uuid/$field"; return 1; fi
+      seen_identity["$row_key"]=1
+      if ! restore_valid_base64_field "$encoded"; then warn "invalid base64 identity value for $uuid/$field"; return 1; fi
+    done <"$file"
+  fi
+  return 0
+}
+
 restore_networkmanager_profiles() {
   local file="$BACKUP_DIR/networkmanager-profiles.tsv"
   local uuid dns4_b64 ignore4_b64 dns6_b64 ignore6_b64
@@ -52,6 +109,7 @@ restore_networkmanager_profiles() {
     warn 'No saved NetworkManager profile state; skipping.'
     return 0
   }
+  validate_networkmanager_snapshots || return 1
   command -v nmcli >/dev/null 2>&1 || {
     warn 'nmcli is unavailable; cannot restore per-profile DNS values.'
     return 1
@@ -97,6 +155,7 @@ restore_networkmanager_identity() {
   local file="$BACKUP_DIR/networkmanager-identity.tsv"
   local uuid field value_b64 value status=0
   [[ -f "$file" ]] || return 0
+  validate_networkmanager_snapshots || return 1
   command -v nmcli >/dev/null 2>&1 || {
     warn 'nmcli is unavailable; cannot restore per-profile identity values.'
     return 1
@@ -175,6 +234,7 @@ restore_systemd_states() {
       status=1
       continue
     fi
+    [[ "$enabled" == not-found ]] && continue
     current_enabled=$(systemctl is-enabled "$unit" 2>/dev/null || true)
     case "$current_enabled" in
       masked | masked-runtime)
@@ -300,6 +360,7 @@ restore_systemd_states() {
   while IFS=$'\t' read -r unit enabled active fragment_b64 || [[ -n "${unit:-}${enabled:-}${active:-}${fragment_b64:-}" ]]; do
     [[ -n "$unit" ]] || continue
     restore_systemd_unit_allowed "$unit" || continue
+    [[ "$enabled" == not-found || "$active" == not-found ]] && continue
     case "$active" in
       active)
         case "$enabled" in
