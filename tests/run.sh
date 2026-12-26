@@ -370,7 +370,7 @@ fi
 MOCK
 cat >"$check_bin/timeout" <<'MOCK'
 #!/usr/bin/env bash
-printf '%s\n' "$*" >>"${FAKE_TIMEOUT_LOG:?}"
+if [[ -n ${FAKE_TIMEOUT_LOG:-} ]]; then printf '%s\n' "$*" >>"$FAKE_TIMEOUT_LOG"; fi
 shift
 exec "$@"
 MOCK
@@ -862,6 +862,11 @@ if FAKE_ACTIVE_UNIT=dhcpcd.service PATH="$network_guard_bin:$PATH" bash -c '
 ' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
   fail 'DNS takeover rejects active dhcpcd'
 else pass 'DNS takeover rejects active dhcpcd'; fi
+if FAKE_ACTIVE_UNIT=connman.service PATH="$network_guard_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"; trap - EXIT; ROOT_PREFIX="$2"; SKIP_NETWORK=1; require_supported_dns_manager
+' _ "$PROG_DIR" "$network_guard_root" >/dev/null 2>&1; then
+  fail 'DNS takeover rejects active ConnMan'
+else pass 'DNS takeover rejects active ConnMan'; fi
 mkdir -p "$network_guard_root/etc/iwd"
 printf '[General]\nEnableNetworkConfiguration=true\n' >"$network_guard_root/etc/iwd/main.conf"
 if FAKE_ACTIVE_UNIT=iwd.service PATH="$network_guard_bin:$PATH" bash -c '

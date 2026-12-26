@@ -175,7 +175,7 @@ iwd_network_configuration_enabled() {
 # DNS takeover is supported only when NetworkManager owns network configuration.
 require_supported_dns_manager() {
   local unit
-  for unit in systemd-networkd.service dhcpcd.service connman.service netctl.service; do
+  for unit in systemd-networkd.service dhcpcd.service connman.service; do
     if systemctl is-active --quiet "$unit"; then
       die "$unit is active; stop the competing network manager or use --skip-dns"
     fi
