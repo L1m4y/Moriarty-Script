@@ -1113,12 +1113,12 @@ if [[ "$(cat "$restore_root/etc/avahi/avahi-daemon.conf")" == 'original-avahi' ]
   pass 'real restore restores regular file contents'
 else
   fail 'real restore restores regular file contents'
+fi
 
 if [[ "$(stat -c '%a' "$restore_root/etc/avahi")" == '710' ]]; then
   pass 'restore preserves permissions on existing parent directories'
 else
   fail 'restore preserves permissions on existing parent directories'
-fi
 fi
 if [[ -L "$restore_root/etc/resolv.conf" &&
   "$(readlink "$restore_root/etc/resolv.conf")" == '/run/systemd/resolve/stub-resolv.conf' ]]; then
@@ -1192,6 +1192,7 @@ else
 fi
 
 # Invalid systemd states, incomplete rows and duplicate keys must be rejected before file changes.
+rm -f "$invalid_state_backup/networkmanager-identity.tsv"
 printf 'must-remain-unchanged\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
 printf 'dnscrypt-proxy.service\tenabled\tbogus\n' >"$invalid_state_backup/systemd-units.tsv"
 chmod 0600 "$invalid_state_backup/systemd-units.tsv"
