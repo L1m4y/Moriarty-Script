@@ -193,6 +193,10 @@ restore_systemd_states() {
     case "$enabled" in
       linked | linked-runtime)
         if [[ -z "$fragment_b64" ]]; then
+          current_enabled=$(systemctl is-enabled "$unit" 2>/dev/null || true)
+          if [[ "$current_enabled" == "$enabled" ]]; then
+            continue
+          fi
           warn "cannot restore linked state for $unit; the backup has no source path"
           status=1
           continue
