@@ -115,7 +115,7 @@ validate_auxiliary_snapshots() {
 
   file="$BACKUP_DIR/sysctl-runtime.tsv"
   if [[ -f "$file" ]]; then
-    awk -F '\\t' 'NF != 2 { bad=1 } END { exit bad }' "$file" ||
+    awk -F '\t''NF != 2 { bad=1 } END { exit bad }' "$file" ||
       die "malformed runtime sysctl snapshot: expected 2 fields"
     while IFS="$tab" read -r key encoded ||
       [[ -n "${key:-}${encoded:-}" ]]; do
@@ -132,7 +132,7 @@ validate_auxiliary_snapshots() {
 
   file="$BACKUP_DIR/systemd-units.tsv"
   if [[ -f "$file" ]]; then
-    awk -F '\\t' 'NF != 3 { bad=1 } END { exit bad }' "$file" ||
+    awk -F '\t''NF != 3 { bad=1 } END { exit bad }' "$file" ||
       die "malformed systemd unit snapshot: expected 3 fields"
     while IFS="$tab" read -r unit enabled active ||
       [[ -n "${unit:-}${enabled:-}${active:-}" ]]; do
