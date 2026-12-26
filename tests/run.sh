@@ -873,7 +873,7 @@ for ((attempt = 0; attempt < 100; attempt++)); do
 done
 restore_status=0
 if [[ -e "$lock_ready" ]]; then
-  "$PROG_DIR/moriarty-restore.sh" --yes >"$WORK_DIR/restore-locked.out" 2>&1 ||
+  bash -x "$PROG_DIR/moriarty-restore.sh" --yes >"$WORK_DIR/restore-locked.out" 2>&1 ||
     restore_status=$?
 else
   restore_status=1
