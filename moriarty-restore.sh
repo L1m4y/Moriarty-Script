@@ -14,7 +14,7 @@ PROG=${0##*/}
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=lib/restore-policy.sh
 source "$SCRIPT_DIR/lib/restore-policy.sh"
-VERSION='2.4.13'
+VERSION='2.4.14'
 
 DRY_RUN=0
 ASSUME_YES=0
@@ -70,57 +70,11 @@ valid_base64_field() {
 }
 
 validate_auxiliary_snapshots() {
-  local file uuid field encoded dns4 ignore4 dns6 ignore6
-  local key unit enabled active fragment_b64 current_enabled tab row_key decoded_value
-  local -A seen_profiles=() seen_identity=() seen_sysctl=() seen_units=()
+  local file key unit enabled active fragment_b64 current_enabled tab decoded_value encoded
+  local -A seen_sysctl=() seen_units=()
   tab=$(printf '\011')
 
-  file="$BACKUP_DIR/networkmanager-profiles.tsv"
-  if [[ -f "$file" ]]; then
-    awk -F '|' 'NF != 8 { bad=1 } END { exit bad }' "$file" ||
-      die "malformed NetworkManager profile snapshot: expected 8 fields"
-    while IFS='|' read -r uuid dns4 ignore4 dns6 ignore6 _ _ _ ||
-      [[ -n "${uuid:-}${dns4:-}${ignore4:-}${dns6:-}${ignore6:-}" ]]; do
-      [[ -n "${uuid:-}" ]] || die "empty UUID in NetworkManager profile snapshot"
-      [[ "$uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] ||
-        die "invalid UUID in NetworkManager profile snapshot: $uuid"
-      [[ -z ${seen_profiles[$uuid]:-} ]] ||
-        die "duplicate NetworkManager profile snapshot: $uuid"
-      seen_profiles["$uuid"]=1
-      for encoded in "$dns4" "$ignore4" "$dns6" "$ignore6"; do
-        valid_base64_field "$encoded" ||
-          die "invalid base64 value in NetworkManager profile snapshot for $uuid"
-      done
-      decoded_value=$(printf '%s' "$ignore4" | base64 -d 2>/dev/null) ||
-        die "invalid IPv4 DNS policy for $uuid"
-      [[ "$decoded_value" == yes || "$decoded_value" == no ]] ||
-        die "invalid IPv4 DNS policy for $uuid"
-      decoded_value=$(printf '%s' "$ignore6" | base64 -d 2>/dev/null) ||
-        die "invalid IPv6 DNS policy for $uuid"
-      [[ "$decoded_value" == yes || "$decoded_value" == no ]] ||
-        die "invalid IPv6 DNS policy for $uuid"
-    done <"$file"
-  fi
-
-  file="$BACKUP_DIR/networkmanager-identity.tsv"
-  if [[ -f "$file" ]]; then
-    awk -F '|' 'NF != 3 { bad=1 } END { exit bad }' "$file" ||
-      die "malformed NetworkManager identity snapshot: expected 3 fields"
-    while IFS='|' read -r uuid field encoded ||
-      [[ -n "${uuid:-}${field:-}${encoded:-}" ]]; do
-      [[ -n "${uuid:-}" ]] || die "empty UUID in NetworkManager identity snapshot"
-      [[ "$uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] ||
-        die "invalid UUID in NetworkManager identity snapshot: $uuid"
-      restore_networkmanager_identity_field_allowed "$field" ||
-        die "unexpected NetworkManager field in identity backup: $field"
-      row_key="$uuid|$field"
-      [[ -z ${seen_identity[$row_key]:-} ]] ||
-        die "duplicate NetworkManager identity snapshot: $uuid/$field"
-      seen_identity["$row_key"]=1
-      valid_base64_field "$encoded" ||
-        die "invalid base64 identity value for $uuid/$field"
-    done <"$file"
-  fi
+  validate_networkmanager_snapshots || die 'NetworkManager snapshot validation failed'
 
   file="$BACKUP_DIR/sysctl-runtime.tsv"
   if [[ -f "$file" ]]; then
