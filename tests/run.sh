@@ -982,10 +982,22 @@ else
   fail 'failed NetworkManager capture leaves no partial snapshot'
 fi
 
-profile_capture_line=$(grep -n '^ *capture_networkmanager_profilesservice_capture_line=$(grep -n 'capture_service_state' "$PROG_DIR/moriarty.sh" | tail -n1 | cut -d: -f1)
+profile_capture_line=$(grep -n '^ *capture_networkmanager_profiles$' "$PROG_DIR/moriarty.sh" | tail -n1 | cut -d: -f1)
+identity_capture_line=$(grep -n '^ *capture_networkmanager_identity$' "$PROG_DIR/moriarty.sh" | tail -n1 | cut -d: -f1)
+snapshot_validation_line=$(grep -n 'validate_networkmanager_snapshots ||' "$PROG_DIR/moriarty.sh" | cut -d: -f1)
+pacman_line_for_snapshots=$(grep -n 'pacman -S --needed --noconfirm dnscrypt-proxy bind' "$PROG_DIR/moriarty.sh" | cut -d: -f1)
+if [[ -n "$profile_capture_line" && -n "$identity_capture_line" && -n "$snapshot_validation_line" && -n "$pacman_line_for_snapshots" &&
+  "$profile_capture_line" -lt "$identity_capture_line" && "$identity_capture_line" -lt "$snapshot_validation_line" &&
+  "$snapshot_validation_line" -lt "$pacman_line_for_snapshots" ]]; then
+  pass 'captured NetworkManager snapshots are validated before dependency and host changes'
+else
+  fail 'captured NetworkManager snapshots are validated before dependency and host changes'
+fi
+
+service_capture_line=$(grep -n 'capture_service_state' "$PROG_DIR/moriarty.sh" | tail -n1 | cut -d: -f1)
 metadata_preflight_line=$(grep -n 'verify_resolver_metadata "$dnscrypt_candidate"' "$PROG_DIR/moriarty.sh" | cut -d: -f1)
-if [[ -n "$pacman_line" && -n "$service_capture_line" && -n "$metadata_preflight_line" &&
-  "$pacman_line" -lt "$service_capture_line" && "$service_capture_line" -lt "$metadata_preflight_line" ]]; then
+if [[ -n "$pacman_line_for_snapshots" && -n "$service_capture_line" && -n "$metadata_preflight_line" &&
+  "$pacman_line_for_snapshots" -lt "$service_capture_line" && "$service_capture_line" -lt "$metadata_preflight_line" ]]; then
   pass 'systemd service state is captured after dependency installation and before DNS preflight'
 else
   fail 'systemd service state is captured after dependency installation and before DNS preflight'
