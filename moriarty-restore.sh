@@ -181,7 +181,7 @@ main() {
     ((EUID == 0)) || die "run as root: sudo ./$PROG ${BACKUP_DIR:-}"
     lock_file="${ROOT_PREFIX}${LOCK_FILE}"
     install -d -m 0755 -- "$(dirname -- "$lock_file")"
-    exec 9>"$lock_file" 2>/dev/null ||
+    exec 9>"$lock_file" ||
       die 'cannot open the Moriarty lock file'
     flock -n 9 || die 'another Moriarty process (apply or restore) is already running'
   fi
