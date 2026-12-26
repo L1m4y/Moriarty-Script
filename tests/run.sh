@@ -1407,8 +1407,9 @@ else
 fi
 
 # Restore must use the shared canonical Base64 validator, not a local copy.
-if ! grep -q '^valid_base64_field()' "$PROG_DIR/moriarty-restore.sh" &&
-  grep -q 'restore_valid_base64_field "$encoded"' "$PROG_DIR/moriarty-restore.sh"; then
+if ! grep -Eq '(^|[[:space:]])valid_base64_field([[:space:]]|\\()' "$PROG_DIR/moriarty-restore.sh" &&
+  grep -q 'restore_valid_base64_field "$encoded"' "$PROG_DIR/moriarty-restore.sh" &&
+  grep -q 'restore_valid_base64_field "$fragment_b64"' "$PROG_DIR/moriarty-restore.sh"; then
   pass 'restore reuses the shared Base64 snapshot validator'
 else
   fail 'restore reuses the shared Base64 snapshot validator'
