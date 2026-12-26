@@ -14,7 +14,7 @@ PROG=${0##*/}
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=lib/restore-policy.sh
 source "$SCRIPT_DIR/lib/restore-policy.sh"
-VERSION='2.4.12'
+VERSION='2.4.13'
 
 DRY_RUN=0
 ASSUME_YES=0
@@ -60,58 +60,128 @@ selected.
 EOF
 }
 
+valid_base64_field() {
+  local encoded=$1 roundtrip
+  [[ "$encoded" =~ ^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$ ]] ||
+    return 1
+  roundtrip=$(printf '%s' "$encoded" | base64 -d 2>/dev/null | base64 -w0) ||
+    return 1
+  [[ "$roundtrip" == "$encoded" ]]
+}
+
 validate_auxiliary_snapshots() {
   local file uuid field encoded dns4 ignore4 dns6 ignore6
-  local key value unit enabled active tab
+  local key unit enabled active fragment_b64 current_enabled tab row_key decoded_value
+  local -A seen_profiles=() seen_identity=() seen_sysctl=() seen_units=()
   tab=$(printf '\011')
 
   file="$BACKUP_DIR/networkmanager-profiles.tsv"
   if [[ -f "$file" ]]; then
+    awk -F '|' 'NF != 8 { bad=1 } END { exit bad }' "$file" ||
+      die "malformed NetworkManager profile snapshot: expected 8 fields"
     while IFS='|' read -r uuid dns4 ignore4 dns6 ignore6 _ _ _ ||
       [[ -n "${uuid:-}${dns4:-}${ignore4:-}${dns6:-}${ignore6:-}" ]]; do
-      [[ -n "${uuid:-}" ]] || continue
-      [[ "$uuid" =~ ^[0-9a-fA-F-]{36}$ ]] ||
+      [[ -n "${uuid:-}" ]] || die "empty UUID in NetworkManager profile snapshot"
+      [[ "$uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] ||
         die "invalid UUID in NetworkManager profile snapshot: $uuid"
+      [[ -z ${seen_profiles[$uuid]:-} ]] ||
+        die "duplicate NetworkManager profile snapshot: $uuid"
+      seen_profiles["$uuid"]=1
       for encoded in "$dns4" "$ignore4" "$dns6" "$ignore6"; do
-        if ! value=$(printf '%s' "$encoded" | base64 -d 2>/dev/null); then
+        valid_base64_field "$encoded" ||
           die "invalid base64 value in NetworkManager profile snapshot for $uuid"
-        fi
       done
+      decoded_value=$(printf '%s' "$ignore4" | base64 -d 2>/dev/null) ||
+        die "invalid IPv4 DNS policy for $uuid"
+      [[ "$decoded_value" == yes || "$decoded_value" == no ]] ||
+        die "invalid IPv4 DNS policy for $uuid"
+      decoded_value=$(printf '%s' "$ignore6" | base64 -d 2>/dev/null) ||
+        die "invalid IPv6 DNS policy for $uuid"
+      [[ "$decoded_value" == yes || "$decoded_value" == no ]] ||
+        die "invalid IPv6 DNS policy for $uuid"
     done <"$file"
   fi
 
   file="$BACKUP_DIR/networkmanager-identity.tsv"
   if [[ -f "$file" ]]; then
-    while IFS='|' read -r uuid field encoded || [[ -n "${uuid:-}${field:-}${encoded:-}" ]]; do
-      [[ -n "${uuid:-}" ]] || continue
-      [[ "$uuid" =~ ^[0-9a-fA-F-]{36}$ ]] ||
+    awk -F '|' 'NF != 3 { bad=1 } END { exit bad }' "$file" ||
+      die "malformed NetworkManager identity snapshot: expected 3 fields"
+    while IFS='|' read -r uuid field encoded ||
+      [[ -n "${uuid:-}${field:-}${encoded:-}" ]]; do
+      [[ -n "${uuid:-}" ]] || die "empty UUID in NetworkManager identity snapshot"
+      [[ "$uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] ||
         die "invalid UUID in NetworkManager identity snapshot: $uuid"
       restore_networkmanager_identity_field_allowed "$field" ||
         die "unexpected NetworkManager field in identity backup: $field"
-      if ! value=$(printf '%s' "$encoded" | base64 -d 2>/dev/null); then
+      row_key="$uuid|$field"
+      [[ -z ${seen_identity[$row_key]:-} ]] ||
+        die "duplicate NetworkManager identity snapshot: $uuid/$field"
+      seen_identity["$row_key"]=1
+      valid_base64_field "$encoded" ||
         die "invalid base64 identity value for $uuid/$field"
-      fi
     done <"$file"
   fi
 
   file="$BACKUP_DIR/sysctl-runtime.tsv"
   if [[ -f "$file" ]]; then
-    while IFS="$tab" read -r key encoded || [[ -n "${key:-}${encoded:-}" ]]; do
+    awk -F '\t' 'NF != 2 { bad=1 } END { exit bad }' "$file" ||
+      die "malformed runtime sysctl snapshot: expected 2 fields"
+    while IFS="$tab" read -r key encoded ||
+      [[ -n "${key:-}${encoded:-}" ]]; do
       [[ -n "${key:-}" ]] || continue
       restore_sysctl_key_allowed "$key" ||
         die "unexpected sysctl key in backup: $key"
-      if ! value=$(printf '%s' "$encoded" | base64 -d 2>/dev/null); then
+      [[ -z ${seen_sysctl[$key]:-} ]] ||
+        die "duplicate runtime sysctl snapshot: $key"
+      seen_sysctl["$key"]=1
+      valid_base64_field "$encoded" ||
         die "invalid sysctl snapshot for $key"
-      fi
+      decoded_value=$(printf '%s' "$encoded" | base64 -d 2>/dev/null) ||
+        die "invalid sysctl snapshot for $key"
+      [[ -n "$decoded_value" ]] || die "empty sysctl snapshot for $key"
     done <"$file"
   fi
 
   file="$BACKUP_DIR/systemd-units.tsv"
   if [[ -f "$file" ]]; then
-    while IFS="$tab" read -r unit enabled active || [[ -n "${unit:-}${enabled:-}${active:-}" ]]; do
+    awk -F '\t' '(NF != 3 && NF != 4) { bad=1 } END { exit bad }' "$file" ||
+      die "malformed systemd unit snapshot: expected 3 or 4 fields"
+    while IFS="$tab" read -r unit enabled active fragment_b64 ||
+      [[ -n "${unit:-}${enabled:-}${active:-}${fragment_b64:-}" ]]; do
       [[ -n "${unit:-}" ]] || continue
       restore_systemd_unit_allowed "$unit" ||
         die "unexpected systemd unit in backup: $unit"
+      [[ -z ${seen_units[$unit]:-} ]] ||
+        die "duplicate systemd unit snapshot: $unit"
+      seen_units["$unit"]=1
+      case "$enabled" in
+        enabled | enabled-runtime | linked | linked-runtime | masked | masked-runtime | static | indirect | disabled | disabled-runtime | generated | transient | alias | not-found) ;;
+        *) die "invalid systemd enable state '$enabled' for $unit" ;;
+      esac
+      case "$active" in
+        active | inactive | failed | activating | deactivating | reloading | maintenance | refreshing | unknown | not-found) ;;
+        *) die "invalid systemd active state '$active' for $unit" ;;
+      esac
+      case "$enabled" in
+        linked | linked-runtime)
+          if [[ -z "$fragment_b64" ]]; then
+            current_enabled=$(systemctl is-enabled "$unit" 2>/dev/null || true)
+            [[ "$current_enabled" == "$enabled" ]] ||
+              die "legacy linked systemd state for $unit cannot be restored without its source path"
+          else
+            valid_base64_field "$fragment_b64" ||
+              die "invalid linked systemd unit path for $unit"
+            decoded_value=$(printf '%s' "$fragment_b64" | base64 -d 2>/dev/null) ||
+              die "invalid linked systemd unit path for $unit"
+            [[ "$decoded_value" == /* && -f "$decoded_value" ]] ||
+              die "linked systemd unit source path is unavailable for $unit"
+          fi
+          ;;
+        *)
+          [[ -z "$fragment_b64" ]] ||
+            die "unexpected linked unit path for non-linked systemd unit $unit"
+          ;;
+      esac
     done <"$file"
   fi
 }
@@ -121,7 +191,7 @@ main() {
   local -a entries=()
   local -A seen_paths=()
   local action path checksum extra relative saved parent parent_real
-  local entries_file state_file state_mode target temporary lock_file backup_parent
+  local entries_file state_file state_mode target temporary lock_file backup_parent encoded_link
 
   while (($#)); do
     case "$1" in
@@ -241,7 +311,8 @@ main() {
   fi
 
   # Validate every manifest entry before changing anything.
-  entries_file="$BACKUP_DIR/.manifest.entries.$$"
+  entries_file=$(mktemp "$BACKUP_DIR/.manifest.entries.XXXXXX") ||
+    die "cannot create temporary manifest file"
   register_temp "$entries_file"
   if ((manifest_version == 2)); then
     tail -n +2 "$MANIFEST" >"$entries_file" || die 'cannot read manifest'
@@ -260,7 +331,7 @@ main() {
       die 'malformed v1 MANIFEST entry'
     fi
   fi
-  while IFS=$'\t' read -r action path extra; do
+  while IFS=$'\t' read -r action path extra || [[ -n "${action:-}${path:-}${extra:-}" ]]; do
     [[ -n "${action:-}" ]] || continue
     [[ "$action" == modified || "$action" == created ]] || die "unknown MANIFEST action: $action"
     allowed_path "$path" || die "MANIFEST path is not allowed: $path"
@@ -289,10 +360,9 @@ main() {
         if ((manifest_version == 2)); then
           [[ "$extra" =~ ^link:[A-Za-z0-9+/]+=*$ ]] ||
             die "invalid symlink checksum for $path"
-          checksum=$(printf '%s' "${extra#link:}" | base64 -d 2>/dev/null) ||
-            die "invalid base64 checksum for $path"
-          [[ -n "$checksum" ]] || die "empty symlink target in checksum for $path"
-          [[ "$(readlink -- "$saved")" == "$checksum" ]] ||
+          encoded_link=$(readlink -- "$saved" | base64 -w0) ||
+            die "cannot read symlink payload for $path"
+          [[ "${extra#link:}" == "$encoded_link" ]] ||
             die "checksum mismatch for $path"
         fi
       elif [[ ! -f "$saved" ]]; then
@@ -306,8 +376,6 @@ main() {
       fi
     fi
   done <"$entries_file"
-  rm -f -- "$entries_file"
-
   ((${#entries[@]} > 0)) || warn 'MANIFEST is empty; only runtime state can be restored.'
 
   # Validate auxiliary snapshots when present.
@@ -329,7 +397,7 @@ main() {
   validate_auxiliary_snapshots
 
   log 'Restoring managed files:'
-  while IFS=$'\t' read -r action path extra; do
+  while IFS=$'\t' read -r action path extra || [[ -n "${action:-}${path:-}${extra:-}" ]]; do
     [[ -n "${path:-}" ]] || continue
     relative=${path#/}
     saved="$BACKUP_DIR/$relative"
@@ -337,7 +405,9 @@ main() {
     case "$action" in
       modified)
         parent=$(dirname -- "$target")
-        run install -d -m 0755 -- "$parent"
+        if [[ ! -d "$parent" ]]; then
+          run install -d -m 0755 -- "$parent"
+        fi
         if ((DRY_RUN == 0)); then
           temporary=$(mktemp "$parent/.moriarty-restore.XXXXXX") ||
             die "cannot stage restore for $path"
@@ -358,13 +428,8 @@ main() {
         log "  removed  $path"
         ;;
     esac
-  done < <(
-    if ((manifest_version == 2)); then
-      tail -n +2 "$MANIFEST" | tac
-    else
-      tac -- "$MANIFEST"
-    fi
-  )
+  done < <(tac -- "$entries_file")
+  rm -f -- "$entries_file"
 
   # Saved NetworkManager profile fields.
   restore_networkmanager_profiles || warn 'NetworkManager profile restoration was incomplete.'

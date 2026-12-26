@@ -955,13 +955,31 @@ restore_bad_manifest 'invalid symlink base64 is rejected' \
   $'modified\t/etc/resolv.conf\tlink:not-base64!'
 restore_bad_manifest 'altered symlink target is rejected' \
   $'modified\t/etc/resolv.conf\tlink:'"$(printf '/tmp/wrong' | base64 -w0)"
+
+# Symlink checksum comparison must preserve trailing newlines in the target.
+rm -f "$backup/etc/resolv.conf"
+newline_target=$'/tmp/restore-target\n'
+ln -s "$newline_target" "$backup/etc/resolv.conf"
+link_checksum=$(readlink -- "$backup/etc/resolv.conf" | base64 -w0)
+printf '# moriarty-manifest-v2\nmodified\t/etc/resolv.conf\tlink:%s\n' "$link_checksum" >"$backup/MANIFEST"
+if assert_exit 0 "$PROG_DIR/moriarty-restore.sh" --dry-run "$backup"; then
+  pass 'symlink checksum accepts a target ending in a newline'
+else
+  fail 'symlink checksum accepts a target ending in a newline'
+fi
+ln -sfn $'/tmp/restore-target\n\n' "$backup/etc/resolv.conf"
+if assert_exit 1 "$PROG_DIR/moriarty-restore.sh" --dry-run "$backup"; then
+  pass 'symlink checksum distinguishes different trailing newlines'
+else
+  fail 'symlink checksum distinguishes different trailing newlines'
+fi
 rm -f "$backup/etc/resolv.conf"
 cp "$manifest_snapshot" "$backup/MANIFEST"
 
 # Malicious manifest path is rejected.
 bad_backup=$(mktemp -d /root/moriarty-backup.BAD.XXXXXX)
 chmod 0700 "$bad_backup"
-printf '# moriarty-manifest-v2\ncreated\t/etc/passwd\t-\n' >"$bad_backup/MANIFEST"
+printf '# moriarty-manifest-v2\ncreated\t/etc/passwd\t-' >"$bad_backup/MANIFEST"
 chmod 0600 "$bad_backup/MANIFEST"
 chown root:root "$bad_backup" "$bad_backup/MANIFEST"
 if assert_exit 1 "$PROG_DIR/moriarty-restore.sh" --dry-run "$bad_backup"; then
@@ -1025,6 +1043,10 @@ for tool in systemctl nmcli sysctl; do
   cat >"$restore_bin/$tool" <<'MOCK'
 #!/usr/bin/env bash
 printf '%s %s\n' "${0##*/}" "$*" >>"$RESTORE_LOG"
+if [[ "${1:-}" == is-enabled ]]; then
+  printf '%s\n' "${FAKE_SYSTEMD_ENABLE_STATE:-enabled}"
+  [[ "${FAKE_SYSTEMD_ENABLE_STATE:-enabled}" != masked ]] || exit 1
+fi
 exit 0
 MOCK
   chmod +x "$restore_bin/$tool"
@@ -1040,11 +1062,14 @@ chmod 0700 "$restore_backup"
 mkdir -p \
   "$restore_backup/etc/avahi" \
   "$restore_backup/etc/NetworkManager/conf.d" \
+  "$restore_backup/etc/dnscrypt-proxy" \
   "$restore_root/etc/avahi" \
   "$restore_root/etc/NetworkManager/conf.d" \
   "$restore_root/etc/sysctl.d"
 printf 'original-avahi\n' >"$restore_backup/etc/avahi/avahi-daemon.conf"
 chmod 0644 "$restore_backup/etc/avahi/avahi-daemon.conf"
+printf 'original-dnscrypt-config\n' >"$restore_backup/etc/dnscrypt-proxy/dnscrypt-proxy.toml"
+chmod 0600 "$restore_backup/etc/dnscrypt-proxy/dnscrypt-proxy.toml"
 ln -s /run/systemd/resolve/stub-resolv.conf "$restore_backup/etc/resolv.conf"
 printf 'changed-by-moriarty\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
 chmod 0600 "$restore_root/etc/avahi/avahi-daemon.conf"
@@ -1056,15 +1081,17 @@ printf '# created by test\n' >"$restore_root/etc/sysctl.d/99-moriarty-hardening.
   printf '# moriarty-manifest-v2\n'
   printf 'modified\t/etc/avahi/avahi-daemon.conf\t%s\n' \
     "$(sha256sum "$restore_backup/etc/avahi/avahi-daemon.conf" | awk '{print $1}')"
+  printf 'modified\t/etc/dnscrypt-proxy/dnscrypt-proxy.toml\t%s\n' \
+    "$(sha256sum "$restore_backup/etc/dnscrypt-proxy/dnscrypt-proxy.toml" | awk '{print $1}')"
   printf 'modified\t/etc/resolv.conf\tlink:%s\n' \
-    "$(printf '/run/systemd/resolve/stub-resolv.conf' | base64 -w0)"
+    "$(printf '%s\n' '/run/systemd/resolve/stub-resolv.conf' | base64 -w0)"
   printf 'created\t/etc/NetworkManager/conf.d/90-dns-none.conf\t-\n'
   printf 'created\t/etc/sysctl.d/99-moriarty-hardening.conf\t-\n'
 } >"$restore_backup/MANIFEST"
 chmod 0600 "$restore_backup/MANIFEST"
 
 uuid=11111111-1111-1111-1111-111111111111
-printf '%s|%s|%s|%s|%s|%s|%s|%s\n' \
+printf '%s|%s|%s|%s|%s|%s|%s|%s' \
   "$uuid" \
   "$(printf '9.9.9.9' | base64 -w0)" \
   "$(printf 'no' | base64 -w0)" \
@@ -1073,16 +1100,17 @@ printf '%s|%s|%s|%s|%s|%s|%s|%s\n' \
   "$(printf 'auto' | base64 -w0)" \
   "$(printf 'auto' | base64 -w0)" \
   "" >"$restore_backup/networkmanager-profiles.tsv"
-printf '%s|connection.stable-id|%s\n' "$uuid" "$(printf 'stable' | base64 -w0)" \
+printf '%s|connection.stable-id|%s' "$uuid" "$(printf 'stable' | base64 -w0)" \
   >"$restore_backup/networkmanager-identity.tsv"
-printf 'kernel.kptr_restrict\t%s\n' "$(printf '1' | base64 -w0)" \
+printf 'kernel.kptr_restrict\t%s' "$(printf '1' | base64 -w0)" \
   >"$restore_backup/sysctl-runtime.tsv"
-printf 'dnscrypt-proxy.service\tenabled\tactive\n' \
+printf 'dnscrypt-proxy.service\tenabled\tactive\t' \
   >"$restore_backup/systemd-units.tsv"
 chmod 0600 "$restore_backup"/*.tsv
 chown -R root:root "$restore_backup"
+chmod 0710 "$restore_root/etc/avahi"
 
-if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" \
+if FAKE_SYSTEMD_ENABLE_STATE=masked RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" \
   "$PROG_DIR/moriarty-restore.sh" --yes \
   >"$WORK_DIR/restore-real.out" 2>&1; then
   pass 'real restore discovers its backup inside MORIARTY_ROOT and completes'
@@ -1096,6 +1124,19 @@ if [[ "$(cat "$restore_root/etc/avahi/avahi-daemon.conf")" == 'original-avahi' ]
 else
   fail 'real restore restores regular file contents'
 fi
+
+if [[ "$(stat -c '%a' "$restore_root/etc/avahi")" == '710' ]]; then
+  pass 'restore preserves permissions on existing parent directories'
+else
+  fail 'restore preserves permissions on existing parent directories'
+fi
+
+if [[ "$(cat "$restore_root/etc/dnscrypt-proxy/dnscrypt-proxy.toml")" == 'original-dnscrypt-config' &&
+"$(stat -c '%a' "$restore_root/etc/dnscrypt-proxy")" == '755' ]]; then
+  pass 'restore creates missing parent directories with the expected mode'
+else
+  fail 'restore creates missing parent directories with the expected mode'
+fi
 if [[ -L "$restore_root/etc/resolv.conf" &&
   "$(readlink "$restore_root/etc/resolv.conf")" == '/run/systemd/resolve/stub-resolv.conf' ]]; then
   pass 'real restore restores symlinks without following them'
@@ -1107,6 +1148,16 @@ if [[ ! -e "$restore_root/etc/NetworkManager/conf.d/90-dns-none.conf" &&
   pass 'real restore removes files that did not exist before apply'
 else
   fail 'real restore removes files that did not exist before apply'
+fi
+
+unmask_line=$(grep -n 'systemctl unmask dnscrypt-proxy.service' "$restore_log" | head -n1 | cut -d: -f1)
+unmask_runtime_line=$(grep -n 'systemctl unmask --runtime dnscrypt-proxy.service' "$restore_log" | head -n1 | cut -d: -f1)
+enable_line=$(grep -n 'systemctl enable dnscrypt-proxy.service' "$restore_log" | head -n1 | cut -d: -f1)
+if [[ -n "$unmask_line" && -n "$unmask_runtime_line" && -n "$enable_line" &&
+  "$unmask_line" -lt "$unmask_runtime_line" && "$unmask_runtime_line" -lt "$enable_line" ]]; then
+  pass 'restore removes persistent and runtime masks before enabling a service'
+else
+  fail 'restore removes persistent and runtime masks before enabling a service'
 fi
 
 rm_sysctl_line=$(grep -n 'rm -f -- .*sysctl.d/99-moriarty-hardening.conf' "$restore_log" | cut -d: -f1)
@@ -1165,6 +1216,144 @@ else
     fail 'corrupt auxiliary snapshot is rejected before applying files'
     cat "$WORK_DIR/restore-invalid-state.out" >&2
   fi
+fi
+
+# Invalid systemd states, incomplete rows and duplicate keys must be rejected before file changes.
+rm -f "$invalid_state_backup/networkmanager-identity.tsv"
+printf 'must-remain-unchanged\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
+printf 'dnscrypt-proxy.service\tenabled\tbogus\n' >"$invalid_state_backup/systemd-units.tsv"
+chmod 0600 "$invalid_state_backup/systemd-units.tsv"
+if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" >"$WORK_DIR/restore-invalid-systemd.out" 2>&1; then
+  fail 'invalid systemd snapshot state is rejected before applying files'
+else
+  if [[ "$(cat "$restore_root/etc/avahi/avahi-daemon.conf")" == 'must-remain-unchanged' ]] && ! grep -q 'Restoring managed files:' "$WORK_DIR/restore-invalid-systemd.out"; then
+    pass 'invalid systemd snapshot state is rejected before applying files'
+  else
+    fail 'invalid systemd snapshot state is rejected before applying files'
+    cat "$WORK_DIR/restore-invalid-systemd.out" >&2
+  fi
+fi
+rm -f "$invalid_state_backup/systemd-units.tsv"
+printf '%s|%s|%s|%s\n' "$uuid" "$(printf '9.9.9.9' | base64 -w0)" "$(printf 'no' | base64 -w0)" "$(printf '' | base64 -w0)" >"$invalid_state_backup/networkmanager-profiles.tsv"
+chmod 0600 "$invalid_state_backup/networkmanager-profiles.tsv"
+printf 'must-remain-unchanged\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
+if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" >"$WORK_DIR/restore-incomplete-profile.out" 2>&1; then
+  fail 'incomplete NetworkManager profile snapshot is rejected before applying files'
+else
+  if [[ "$(cat "$restore_root/etc/avahi/avahi-daemon.conf")" == 'must-remain-unchanged' ]] && ! grep -q 'Restoring managed files:' "$WORK_DIR/restore-incomplete-profile.out"; then
+    pass 'incomplete NetworkManager profile snapshot is rejected before applying files'
+  else
+    fail 'incomplete NetworkManager profile snapshot is rejected before applying files'
+    cat "$WORK_DIR/restore-incomplete-profile.out" >&2
+  fi
+fi
+printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$uuid" "$(printf '9.9.9.9' | base64 -w0)" "$(printf 'bogus' | base64 -w0)" "$(printf '' | base64 -w0)" "$(printf 'no' | base64 -w0)" "$(printf 'auto' | base64 -w0)" "$(printf 'auto' | base64 -w0)" '' >"$invalid_state_backup/networkmanager-profiles.tsv"
+chmod 0600 "$invalid_state_backup/networkmanager-profiles.tsv"
+printf 'must-remain-unchanged\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
+if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" >"$WORK_DIR/restore-invalid-profile-policy.out" 2>&1; then
+  fail 'invalid NetworkManager DNS policy is rejected before applying files'
+else
+  if [[ "$(cat "$restore_root/etc/avahi/avahi-daemon.conf")" == 'must-remain-unchanged' ]] && ! grep -q 'Restoring managed files:' "$WORK_DIR/restore-invalid-profile-policy.out"; then
+    pass 'invalid NetworkManager DNS policy is rejected before applying files'
+  else
+    fail 'invalid NetworkManager DNS policy is rejected before applying files'
+    cat "$WORK_DIR/restore-invalid-profile-policy.out" >&2
+  fi
+fi
+
+rm -f "$invalid_state_backup/networkmanager-profiles.tsv"
+printf 'kernel.kptr_restrict\tMQ==\nkernel.kptr_restrict\tMQ==\n' >"$invalid_state_backup/sysctl-runtime.tsv"
+chmod 0600 "$invalid_state_backup/sysctl-runtime.tsv"
+printf 'must-remain-unchanged\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
+if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" >"$WORK_DIR/restore-duplicate-sysctl.out" 2>&1; then
+  fail 'duplicate runtime sysctl snapshot is rejected before applying files'
+else
+  if [[ "$(cat "$restore_root/etc/avahi/avahi-daemon.conf")" == 'must-remain-unchanged' ]] && ! grep -q 'Restoring managed files:' "$WORK_DIR/restore-duplicate-sysctl.out"; then
+    pass 'duplicate runtime sysctl snapshot is rejected before applying files'
+  else
+    fail 'duplicate runtime sysctl snapshot is rejected before applying files'
+    cat "$WORK_DIR/restore-duplicate-sysctl.out" >&2
+  fi
+fi
+
+rm -f "$invalid_state_backup/sysctl-runtime.tsv"
+printf 'dnscrypt-proxy.service\tmasked\tactive' >"$invalid_state_backup/systemd-units.tsv"
+chmod 0600 "$invalid_state_backup/systemd-units.tsv"
+: >"$restore_log"
+if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" >"$WORK_DIR/restore-masked-active.out" 2>&1; then
+  pass 'restore completes for a previously active masked unit'
+else
+  fail 'restore completes for a previously active masked unit'
+  cat "$WORK_DIR/restore-masked-active.out" >&2
+fi
+start_line=$(grep -n 'systemctl start dnscrypt-proxy.service' "$restore_log" | head -n1 | cut -d: -f1)
+mask_line=$(grep -n 'systemctl mask dnscrypt-proxy.service' "$restore_log" | head -n1 | cut -d: -f1)
+if [[ -n "$start_line" && -n "$mask_line" && "$start_line" -lt "$mask_line" ]]; then
+  pass 'restore starts an active unit before applying its mask'
+else
+  fail 'restore starts an active unit before applying its mask'
+fi
+
+linked_unit_path="$WORK_DIR/linked-dnscrypt-proxy.socket"
+printf '[Unit]\nDescription=Linked test unit\n' >"$linked_unit_path"
+linked_unit_b64=$(printf '%s' "$linked_unit_path" | base64 -w0)
+printf 'dnscrypt-proxy.socket\tlinked\tinactive\t%s' "$linked_unit_b64" >"$invalid_state_backup/systemd-units.tsv"
+chmod 0600 "$invalid_state_backup/systemd-units.tsv"
+: >"$restore_log"
+if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" >"$WORK_DIR/restore-linked-unit.out" 2>&1; then
+  pass 'restore recreates a linked systemd unit from its saved source path'
+else
+  fail 'restore recreates a linked systemd unit from its saved source path'
+  cat "$WORK_DIR/restore-linked-unit.out" >&2
+fi
+disable_line=$(grep -n 'systemctl disable dnscrypt-proxy.socket' "$restore_log" | head -n1 | cut -d: -f1)
+link_line=$(grep -n "systemctl link $linked_unit_path" "$restore_log" | head -n1 | cut -d: -f1)
+if [[ -n "$disable_line" && -n "$link_line" && "$disable_line" -lt "$link_line" ]]; then
+  pass 'restore clears prior enablement before recreating a linked unit'
+else
+  fail 'restore clears prior enablement before recreating a linked unit'
+fi
+
+printf 'dnscrypt-proxy.socket\tlinked-runtime\tinactive\t%s' "$linked_unit_b64" >"$invalid_state_backup/systemd-units.tsv"
+: >"$restore_log"
+if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" >"$WORK_DIR/restore-linked-runtime-unit.out" 2>&1; then
+  pass 'restore recreates a runtime-linked systemd unit'
+else
+  fail 'restore recreates a runtime-linked systemd unit'
+  cat "$WORK_DIR/restore-linked-runtime-unit.out" >&2
+fi
+if grep -q "systemctl link --runtime $linked_unit_path" "$restore_log"; then
+  pass 'restore uses the runtime link scope for linked-runtime units'
+else
+  fail 'restore uses the runtime link scope for linked-runtime units'
+fi
+
+printf 'must-remain-unchanged\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
+printf 'dnscrypt-proxy.socket\tlinked\tinactive' >"$invalid_state_backup/systemd-units.tsv"
+chmod 0600 "$invalid_state_backup/systemd-units.tsv"
+if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" >"$WORK_DIR/restore-linked-no-path.out" 2>&1; then
+  fail 'legacy linked systemd snapshot without a source path is rejected'
+else
+  if [[ "$(cat "$restore_root/etc/avahi/avahi-daemon.conf")" == 'must-remain-unchanged' ]] &&
+    ! grep -q 'Restoring managed files:' "$WORK_DIR/restore-linked-no-path.out"; then
+    pass 'legacy linked systemd snapshot without a source path is rejected'
+  else
+    fail 'legacy linked systemd snapshot without a source path is rejected'
+    cat "$WORK_DIR/restore-linked-no-path.out" >&2
+  fi
+fi
+
+printf 'must-remain-unchanged\n' >"$restore_root/etc/avahi/avahi-daemon.conf"
+if FAKE_SYSTEMD_ENABLE_STATE=linked RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" >"$WORK_DIR/restore-legacy-linked-unchanged.out" 2>&1; then
+  if ! grep -q 'cannot restore linked state' "$WORK_DIR/restore-legacy-linked-unchanged.out"; then
+    pass 'legacy linked snapshot remains usable when the unit is still linked'
+  else
+    fail 'legacy linked snapshot remains usable when the unit is still linked'
+    cat "$WORK_DIR/restore-legacy-linked-unchanged.out" >&2
+  fi
+else
+  fail 'legacy linked snapshot remains usable when the unit is still linked'
+  cat "$WORK_DIR/restore-legacy-linked-unchanged.out" >&2
 fi
 
 rm -rf "$restore_root" "$restore_backup"
