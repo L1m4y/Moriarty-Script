@@ -57,12 +57,12 @@ validate_networkmanager_snapshots() {
   local -A seen_profiles=() seen_identity=()
   file="$BACKUP_DIR/networkmanager-profiles.tsv"
   if [[ -f "$file" ]]; then
-    awk -F '|' 'NF != 8 { bad=1 } END { exit bad }' "$file" || {
+    awk -F '|' 'NF != 8 || $1 == "" { bad=1 } END { exit bad }' "$file" || {
       warn 'malformed NetworkManager profile snapshot: expected 8 fields'
       return 1
     }
     while IFS='|' read -r uuid dns4 ignore4 dns6 ignore6 method4 method6 eap ||
-      [[ -n "${uuid:-}${dns4:-}${ignore4:-}${dns6:-}${ignore6:-}" ]]; do
+      [[ -n "${uuid:-}${dns4:-}${ignore4:-}${dns6:-}${ignore6:-}${method4:-}${method6:-}${eap:-}" ]]; do
       if [[ -z "${uuid:-}" ]] || [[ ! "$uuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
         warn 'invalid UUID in NetworkManager profile snapshot'
         return 1
@@ -98,7 +98,7 @@ validate_networkmanager_snapshots() {
   fi
   file="$BACKUP_DIR/networkmanager-identity.tsv"
   if [[ -f "$file" ]]; then
-    awk -F '|' 'NF != 3 { bad=1 } END { exit bad }' "$file" || {
+    awk -F '|' 'NF != 3 || $1 == "" || $2 == "" { bad=1 } END { exit bad }' "$file" || {
       warn 'malformed NetworkManager identity snapshot: expected 3 fields'
       return 1
     }
