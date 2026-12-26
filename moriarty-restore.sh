@@ -367,7 +367,7 @@ main() {
   validate_auxiliary_snapshots
 
   log 'Restoring managed files:'
-  while IFS=$'\t' read -r action path extra; do
+  while IFS=
     [[ -n "${path:-}" ]] || continue
     relative=${path#/}
     saved="$BACKUP_DIR/$relative"
@@ -502,6 +502,268 @@ main "$@"
 
   log 'Restoring managed files:'
   while IFS=$'\t' read -r action path extra; do
+    [[ -n "${path:-}" ]] || continue
+    relative=${path#/}
+    saved="$BACKUP_DIR/$relative"
+    target="${ROOT_PREFIX}${path}"
+    case "$action" in
+      modified)
+        parent=$(dirname -- "$target")
+        run mkdir -p -m 0755 -- "$parent"
+        if ((DRY_RUN == 0)); then
+          temporary=$(mktemp "$parent/.moriarty-restore.XXXXXX") ||
+            die "cannot stage restore for $path"
+          register_temp "$temporary"
+          cp -aT -- "$saved" "$temporary" || {
+            rm -f -- "$temporary"
+            die "cannot stage restore for $path"
+          }
+          sync -- "$temporary" 2>/dev/null || true
+          mv -fT -- "$temporary" "$target" ||
+            die "cannot install restored $path"
+          sync -- "$parent" 2>/dev/null || true
+        fi
+        log "  restored $path"
+        ;;
+      created)
+        run rm -f -- "$target"
+        log "  removed  $path"
+        ;;
+    esac
+  done < <(
+    if ((manifest_version == 2)); then
+      tail -n +2 "$MANIFEST" | tac
+    else
+      tac -- "$MANIFEST"
+    fi
+  )
+
+  # Saved NetworkManager profile fields.
+  restore_networkmanager_profiles || warn 'NetworkManager profile restoration was incomplete.'
+
+  restore_networkmanager_identity || warn 'NetworkManager identity restoration was incomplete.'
+
+  log 'Reloading system configuration and restoring runtime state:'
+  run systemctl daemon-reload || warn 'systemd daemon-reload failed'
+  if command -v sysctl >/dev/null 2>&1; then
+    run sysctl --system || warn 'sysctl --system reported an error while loading restored files'
+  fi
+  if command -v nmcli >/dev/null 2>&1; then
+    run nmcli general reload || warn 'NetworkManager reload failed'
+  fi
+
+  for unit in NetworkManager.service systemd-resolved.service dnscrypt-proxy.service avahi-daemon.service; do
+    run systemctl try-restart "$unit" || true
+  done
+  restore_systemd_states || warn 'systemd service-state restoration was incomplete.'
+  restore_sysctl_runtime || warn 'runtime sysctl restoration was incomplete.'
+
+  log ''
+  log 'Restore process finished.'
+  log 'Review warnings above. Packages installed by Moriarty are intentionally not removed.'
+  log 'Some kernel settings cannot be reversed during the same boot (for example kernel.kexec_load_disabled); reboot to clear them.'
+}
+
+main "$@"
+\t' read -r action path extra || [[ -n "\${action:-}\${path:-}\${extra:-}" ]]; do
+    [[ -n "${path:-}" ]] || continue
+    relative=${path#/}
+    saved="$BACKUP_DIR/$relative"
+    target="${ROOT_PREFIX}${path}"
+    case "$action" in
+      modified)
+        parent=$(dirname -- "$target")
+        run mkdir -p -m 0755 -- "$parent"
+        if ((DRY_RUN == 0)); then
+          temporary=$(mktemp "$parent/.moriarty-restore.XXXXXX") ||
+            die "cannot stage restore for $path"
+          register_temp "$temporary"
+          cp -aT -- "$saved" "$temporary" || {
+            rm -f -- "$temporary"
+            die "cannot stage restore for $path"
+          }
+          sync -- "$temporary" 2>/dev/null || true
+          mv -fT -- "$temporary" "$target" ||
+            die "cannot install restored $path"
+          sync -- "$parent" 2>/dev/null || true
+        fi
+        log "  restored $path"
+        ;;
+      created)
+        run rm -f -- "$target"
+        log "  removed  $path"
+        ;;
+    esac
+  done < <(
+    if ((manifest_version == 2)); then
+      tail -n +2 "$MANIFEST" | tac
+    else
+      tac -- "$MANIFEST"
+    fi
+  )
+
+  # Saved NetworkManager profile fields.
+  restore_networkmanager_profiles || warn 'NetworkManager profile restoration was incomplete.'
+
+  restore_networkmanager_identity || warn 'NetworkManager identity restoration was incomplete.'
+
+  log 'Reloading system configuration and restoring runtime state:'
+  run systemctl daemon-reload || warn 'systemd daemon-reload failed'
+  if command -v sysctl >/dev/null 2>&1; then
+    run sysctl --system || warn 'sysctl --system reported an error while loading restored files'
+  fi
+  if command -v nmcli >/dev/null 2>&1; then
+    run nmcli general reload || warn 'NetworkManager reload failed'
+  fi
+
+  for unit in NetworkManager.service systemd-resolved.service dnscrypt-proxy.service avahi-daemon.service; do
+    run systemctl try-restart "$unit" || true
+  done
+  restore_systemd_states || warn 'systemd service-state restoration was incomplete.'
+  restore_sysctl_runtime || warn 'runtime sysctl restoration was incomplete.'
+
+  log ''
+  log 'Restore process finished.'
+  log 'Review warnings above. Packages installed by Moriarty are intentionally not removed.'
+  log 'Some kernel settings cannot be reversed during the same boot (for example kernel.kexec_load_disabled); reboot to clear them.'
+}
+
+main "$@"
+\t' read -r action path extra ||
+    [[ -n "${action:-}${path:-}${extra:-}" ]]; do
+    [[ -n "${action:-}" ]] || continue
+    [[ "$action" == modified || "$action" == created ]] || die "unknown MANIFEST action: $action"
+    allowed_path "$path" || die "MANIFEST path is not allowed: $path"
+    if [[ -n ${seen_paths["$path"]:-} ]]; then
+      die "duplicate MANIFEST path: $path"
+    fi
+    seen_paths["$path"]=1
+    entries+=("$path")
+    if ((manifest_version == 2)); then
+      if [[ "$action" == created ]]; then
+        [[ "$extra" == '-' ]] ||
+          die "created entry $path must use '-' as its checksum"
+      fi
+    fi
+    if [[ "$action" == modified ]]; then
+      relative=${path#/}
+      saved="$BACKUP_DIR/$relative"
+      [[ -e "$saved" || -L "$saved" ]] || die "backup data is missing for $path"
+      parent=$(dirname -- "$saved")
+      parent_real=$(realpath -e -- "$parent") ||
+        die "cannot resolve backup payload parent: $saved"
+      [[ "$parent_real" == "$BACKUP_DIR" || "$parent_real" == "$BACKUP_DIR/"* ]] ||
+        die "backup payload escapes the backup directory: $path"
+
+      if [[ -L "$saved" ]]; then
+        if ((manifest_version == 2)); then
+          [[ "$extra" =~ ^link:[A-Za-z0-9+/]+=*$ ]] ||
+            die "invalid symlink checksum for $path"
+          checksum=$(printf '%s' "${extra#link:}" | base64 -d 2>/dev/null) ||
+            die "invalid base64 checksum for $path"
+          [[ -n "$checksum" ]] || die "empty symlink target in checksum for $path"
+          [[ "$(readlink -- "$saved")" == "$checksum" ]] ||
+            die "checksum mismatch for $path"
+        fi
+      elif [[ ! -f "$saved" ]]; then
+        die "backup payload is not a regular file or symlink: $saved"
+      else
+        if ((manifest_version == 2)); then
+          [[ "$extra" =~ ^[0-9a-f]{64}$ ]] || die "invalid checksum for $path"
+          [[ "$(sha256sum -- "$saved" | awk '{print $1}')" == "$extra" ]] ||
+            die "checksum mismatch for $path"
+        fi
+      fi
+    fi
+  done <"$entries_file"
+  rm -f -- "$entries_file"
+
+  ((${#entries[@]} > 0)) || warn 'MANIFEST is empty; only runtime state can be restored.'
+
+  # Validate auxiliary snapshots when present.
+  for state_file in \
+    "$BACKUP_DIR/systemd-units.tsv" \
+    "$BACKUP_DIR/sysctl-runtime.tsv" \
+    "$BACKUP_DIR/networkmanager-profiles.tsv" \
+    "$BACKUP_DIR/networkmanager-identity.tsv"; do
+    [[ -e "$state_file" ]] || continue
+    [[ ! -L "$state_file" ]] || die "state file must not be a symbolic link: $state_file"
+    [[ -f "$state_file" ]] || die "state file is not a regular file: $state_file"
+    [[ $(stat -c '%u' "$state_file") == 0 ]] || die "state file is not owned by root: $state_file"
+    state_mode=$(stat -c '%a' "$state_file")
+    (((8#$state_mode & 077) == 0)) || die "state file permissions are too broad: $state_file"
+  done
+
+  # Validate snapshot contents before restoring any managed file. Metadata
+  # checks alone are not sufficient: malformed payloads must not abort midway.
+  validate_auxiliary_snapshots
+
+  log 'Restoring managed files:'
+  while IFS=
+    [[ -n "${path:-}" ]] || continue
+    relative=${path#/}
+    saved="$BACKUP_DIR/$relative"
+    target="${ROOT_PREFIX}${path}"
+    case "$action" in
+      modified)
+        parent=$(dirname -- "$target")
+        run mkdir -p -m 0755 -- "$parent"
+        if ((DRY_RUN == 0)); then
+          temporary=$(mktemp "$parent/.moriarty-restore.XXXXXX") ||
+            die "cannot stage restore for $path"
+          register_temp "$temporary"
+          cp -aT -- "$saved" "$temporary" || {
+            rm -f -- "$temporary"
+            die "cannot stage restore for $path"
+          }
+          sync -- "$temporary" 2>/dev/null || true
+          mv -fT -- "$temporary" "$target" ||
+            die "cannot install restored $path"
+          sync -- "$parent" 2>/dev/null || true
+        fi
+        log "  restored $path"
+        ;;
+      created)
+        run rm -f -- "$target"
+        log "  removed  $path"
+        ;;
+    esac
+  done < <(
+    if ((manifest_version == 2)); then
+      tail -n +2 "$MANIFEST" | tac
+    else
+      tac -- "$MANIFEST"
+    fi
+  )
+
+  # Saved NetworkManager profile fields.
+  restore_networkmanager_profiles || warn 'NetworkManager profile restoration was incomplete.'
+
+  restore_networkmanager_identity || warn 'NetworkManager identity restoration was incomplete.'
+
+  log 'Reloading system configuration and restoring runtime state:'
+  run systemctl daemon-reload || warn 'systemd daemon-reload failed'
+  if command -v sysctl >/dev/null 2>&1; then
+    run sysctl --system || warn 'sysctl --system reported an error while loading restored files'
+  fi
+  if command -v nmcli >/dev/null 2>&1; then
+    run nmcli general reload || warn 'NetworkManager reload failed'
+  fi
+
+  for unit in NetworkManager.service systemd-resolved.service dnscrypt-proxy.service avahi-daemon.service; do
+    run systemctl try-restart "$unit" || true
+  done
+  restore_systemd_states || warn 'systemd service-state restoration was incomplete.'
+  restore_sysctl_runtime || warn 'runtime sysctl restoration was incomplete.'
+
+  log ''
+  log 'Restore process finished.'
+  log 'Review warnings above. Packages installed by Moriarty are intentionally not removed.'
+  log 'Some kernel settings cannot be reversed during the same boot (for example kernel.kexec_load_disabled); reboot to clear them.'
+}
+
+main "$@"
+\t' read -r action path extra || [[ -n "\${action:-}\${path:-}\${extra:-}" ]]; do
     [[ -n "${path:-}" ]] || continue
     relative=${path#/}
     saved="$BACKUP_DIR/$relative"
