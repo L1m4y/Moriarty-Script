@@ -159,7 +159,7 @@ restore_sysctl_runtime() {
 
 restore_systemd_states() {
   local file="$BACKUP_DIR/systemd-units.tsv"
-  local unit enabled active status=0
+  local unit enabled active current_enabled status=0
   [[ -f "$file" ]] || {
     warn 'No systemd service-state snapshot; service states cannot be restored exactly.'
     return 0
@@ -175,6 +175,23 @@ restore_systemd_states() {
       status=1
       continue
     fi
+      continue
+    fi
+    current_enabled=$(systemctl is-enabled "$unit" 2>/dev/null || true)
+    case "$current_enabled" in
+      masked | masked-runtime)
+        run systemctl unmask "$unit" || {
+          warn "could not remove persistent mask from $unit"
+          status=1
+          continue
+        }
+        run systemctl unmask --runtime "$unit" || {
+          warn "could not remove runtime mask from $unit"
+          status=1
+          continue
+        }
+        ;;
+    esac
     case "$enabled" in
       enabled) run systemctl enable "$unit" || {
         warn "could not enable $unit"
