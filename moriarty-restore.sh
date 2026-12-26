@@ -81,7 +81,7 @@ validate_auxiliary_snapshots() {
       die "malformed NetworkManager profile snapshot: expected 8 fields"
     while IFS='|' read -r uuid dns4 ignore4 dns6 ignore6 _ _ _ ||
       [[ -n "${uuid:-}${dns4:-}${ignore4:-}${dns6:-}${ignore6:-}" ]]; do
-      [[ -n "${uuid:-}" ]] || continue
+      [[ -n "${uuid:-}" ]] || die "empty UUID in NetworkManager profile snapshot"
       [[ "$uuid" =~ ^[0-9a-fA-F-]{36}$ ]] ||
         die "invalid UUID in NetworkManager profile snapshot: $uuid"
       [[ -z ${seen_profiles[$uuid]:-} ]] ||
@@ -108,7 +108,7 @@ validate_auxiliary_snapshots() {
       die "malformed NetworkManager identity snapshot: expected 3 fields"
     while IFS='|' read -r uuid field encoded ||
       [[ -n "${uuid:-}${field:-}${encoded:-}" ]]; do
-      [[ -n "${uuid:-}" ]] || continue
+      [[ -n "${uuid:-}" ]] || die "empty UUID in NetworkManager identity snapshot"
       [[ "$uuid" =~ ^[0-9a-fA-F-]{36}$ ]] ||
         die "invalid UUID in NetworkManager identity snapshot: $uuid"
       restore_networkmanager_identity_field_allowed "$field" ||
@@ -156,7 +156,7 @@ validate_auxiliary_snapshots() {
         *) die "invalid systemd enable state '$enabled' for $unit" ;;
       esac
       case "$active" in
-        active | inactive | failed | activating | deactivating | reloading | maintenance | refreshing | unknown) ;;
+        active | inactive | failed | activating | deactivating | reloading | maintenance | refreshing | unknown | not-found) ;;
         *) die "invalid systemd active state '$active' for $unit" ;;
       esac
     done <"$file"
