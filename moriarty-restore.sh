@@ -70,7 +70,7 @@ valid_base64_field() {
 
 validate_auxiliary_snapshots() {
   local file uuid field encoded dns4 ignore4 dns6 ignore6
-  local key unit enabled active tab row_key
+  local key unit enabled active tab row_key decoded_value
   local -A seen_profiles=() seen_identity=() seen_sysctl=() seen_units=()
   tab=$(printf '\\011')
 
@@ -90,6 +90,14 @@ validate_auxiliary_snapshots() {
         valid_base64_field "$encoded" ||
           die "invalid base64 value in NetworkManager profile snapshot for $uuid"
       done
+      decoded_value=$(printf '%s' "$ignore4" | base64 -d 2>/dev/null) ||
+        die "invalid IPv4 DNS policy for $uuid"
+      [[ "$decoded_value" == yes || "$decoded_value" == no ]] ||
+        die "invalid IPv4 DNS policy for $uuid"
+      decoded_value=$(printf '%s' "$ignore6" | base64 -d 2>/dev/null) ||
+        die "invalid IPv6 DNS policy for $uuid"
+      [[ "$decoded_value" == yes || "$decoded_value" == no ]] ||
+        die "invalid IPv6 DNS policy for $uuid"
     done <"$file"
   fi
 
