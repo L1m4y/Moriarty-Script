@@ -1275,6 +1275,24 @@ else
   fi
 fi
 
+rm -f "$invalid_state_backup/sysctl-runtime.tsv"
+printf 'dnscrypt-proxy.service\tmasked\tactive' >"$invalid_state_backup/systemd-units.tsv"
+chmod 0600 "$invalid_state_backup/systemd-units.tsv"
+: >"$restore_log"
+if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" >"$WORK_DIR/restore-masked-active.out" 2>&1; then
+  pass 'restore completes for a previously active masked unit'
+else
+  fail 'restore completes for a previously active masked unit'
+  cat "$WORK_DIR/restore-masked-active.out" >&2
+fi
+start_line=$(grep -n 'systemctl start dnscrypt-proxy.service' "$restore_log" | head -n1 | cut -d: -f1)
+mask_line=$(grep -n 'systemctl mask dnscrypt-proxy.service' "$restore_log" | head -n1 | cut -d: -f1)
+if [[ -n "$start_line" && -n "$mask_line" && "$start_line" -lt "$mask_line" ]]; then
+  pass 'restore starts an active unit before applying its mask'
+else
+  fail 'restore starts an active unit before applying its mask'
+fi
+
 rm -rf "$restore_root" "$restore_backup"
 rm -rf "$backup"
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
