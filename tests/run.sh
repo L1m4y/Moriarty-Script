@@ -1042,6 +1042,10 @@ for tool in systemctl nmcli sysctl; do
   cat >"$restore_bin/$tool" <<'MOCK'
 #!/usr/bin/env bash
 printf '%s %s\n' "${0##*/}" "$*" >>"$RESTORE_LOG"
+if [[ "${1:-}" == is-enabled ]]; then
+  printf '%s\n' "${FAKE_SYSTEMD_ENABLE_STATE:-enabled}"
+  [[ "${FAKE_SYSTEMD_ENABLE_STATE:-enabled}" != masked ]] || exit 1
+fi
 exit 0
 MOCK
   chmod +x "$restore_bin/$tool"
@@ -1105,7 +1109,7 @@ chmod 0600 "$restore_backup"/*.tsv
 chown -R root:root "$restore_backup"
 chmod 0710 "$restore_root/etc/avahi"
 
-if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" \
+if FAKE_SYSTEMD_ENABLE_STATE=masked RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" \
   "$PROG_DIR/moriarty-restore.sh" --yes \
   >"$WORK_DIR/restore-real.out" 2>&1; then
   pass 'real restore discovers its backup inside MORIARTY_ROOT and completes'
@@ -1143,6 +1147,16 @@ if [[ ! -e "$restore_root/etc/NetworkManager/conf.d/90-dns-none.conf" &&
   pass 'real restore removes files that did not exist before apply'
 else
   fail 'real restore removes files that did not exist before apply'
+fi
+
+unmask_line=$(grep -n 'systemctl unmask dnscrypt-proxy.service' "$restore_log" | head -n1 | cut -d: -f1)
+unmask_runtime_line=$(grep -n 'systemctl unmask --runtime dnscrypt-proxy.service' "$restore_log" | head -n1 | cut -d: -f1)
+enable_line=$(grep -n 'systemctl enable dnscrypt-proxy.service' "$restore_log" | head -n1 | cut -d: -f1)
+if [[ -n "$unmask_line" && -n "$unmask_runtime_line" && -n "$enable_line" &&
+  "$unmask_line" -lt "$unmask_runtime_line" && "$unmask_runtime_line" -lt "$enable_line" ]]; then
+  pass 'restore removes persistent and runtime masks before enabling a service'
+else
+  fail 'restore removes persistent and runtime masks before enabling a service'
 fi
 
 rm_sysctl_line=$(grep -n 'rm -f -- .*sysctl.d/99-moriarty-hardening.conf' "$restore_log" | cut -d: -f1)
