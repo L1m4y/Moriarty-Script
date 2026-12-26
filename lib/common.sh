@@ -191,6 +191,16 @@ restore_systemd_states() {
         ;;
     esac
     case "$enabled" in
+      masked | masked-runtime)
+        if [[ "$active" == active ]]; then
+          run systemctl start "$unit" || {
+            warn "could not start $unit before restoring its mask"
+            status=1
+          }
+        fi
+        ;;
+    esac
+    case "$enabled" in
       enabled) run systemctl enable "$unit" || {
         warn "could not enable $unit"
         status=1
@@ -231,10 +241,15 @@ restore_systemd_states() {
     [[ -n "$unit" ]] || continue
     restore_systemd_unit_allowed "$unit" || continue
     case "$active" in
-      active) run systemctl start "$unit" || {
-        warn "could not start $unit"
-        status=1
-      } ;;
+      active)
+        case "$enabled" in
+          masked | masked-runtime) ;;
+          *) run systemctl start "$unit" || {
+            warn "could not start $unit"
+            status=1
+          } ;;
+        esac
+        ;;
       inactive | failed | unknown | not-found | '') run systemctl stop "$unit" || {
         warn "could not stop $unit"
         status=1
