@@ -1636,7 +1636,7 @@ assert_exit 0 "$PROG_DIR/moriarty-restore.sh" --dry-run "$backup"
 pass 'valid v2 manifest dry-run succeeds'
 
 # UFW state is an auxiliary snapshot and must be validated before restore.
-printf 'active\\ninactive\\n' >"$backup/ufw-state.tsv"
+printf 'active\ninactive\n' >"$backup/ufw-state.tsv"
 chmod 0600 "$backup/ufw-state.tsv"
 if assert_exit 1 "$PROG_DIR/moriarty-restore.sh" --dry-run "$backup"; then
   pass 'restore rejects a multi-line UFW state snapshot'
