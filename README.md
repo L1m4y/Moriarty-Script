@@ -72,6 +72,8 @@ git clone https://github.com/L1m4y/Moriarty-Script.git
 cd Moriarty-Script
 sudo bash moriarty.sh            # apply
 sudo bash moriarty.sh --dry-run # show what would change first
+bash moriarty.sh --audit-network # inspect listeners, firewall and DNS routing
+bash moriarty.sh --audit-security # inspect microcode and Arch advisories
 ```
 
 Restore the files changed by an apply:
@@ -88,8 +90,9 @@ sudo ./moriarty-restore.sh /root/moriarty-backup.<timestamp>
 - Arch Linux or a compatible derivative (`pacman`, `systemd`, `NetworkManager`)
 - Root privileges (`sudo`)
 - When DNS is enabled, Moriarty refuses active competing network managers (`systemd-networkd`, `dhcpcd` (including instances), `ConnMan`, `netctl`) and iwd's built-in network configuration. iwd remains compatible as a NetworkManager Wi-Fi backend when `EnableNetworkConfiguration` is disabled.
-- Keep `lib/common.sh` and `lib/restore-policy.sh` alongside both scripts;
-  they provide shared restore operations and the single managed-path policy.
+- Keep `lib/common.sh`, `lib/restore-policy.sh`, `lib/network-audit.sh` and
+  `lib/security-audit.sh` alongside both scripts; they provide shared restore
+  operations, the managed-path policy and the read-only audit modules.
 
 `MORIARTY_ROOT` is a test-only filesystem prefix. It confines backup discovery
 and file targets, but does not virtualize the host kernel, NetworkManager or
@@ -119,6 +122,8 @@ systemd. Tests using it must mock `sysctl`, `nmcli` and `systemctl`.
 | `-n`, `--dry-run` | Show phases, files to write, connectivity needs and pending-reboot items without changing the system (not a value-by-value diff) |
 | `--check` | Audit the current state without changing anything; exits non-zero on any error |
 | `--check-resolvers` | Only re-verify pinned resolver metadata (for timers); exits non-zero on failure |
+| `--audit-network` | Read-only report of listening sockets, firewall-manager state, nftables/iptables policies and resolver routing |
+| `--audit-security` | Read-only report of CPU microcode package/revision and `arch-audit` findings (30-second timeout) |
 | `-y`, `--yes` | Do not ask for confirmation |
 | `--no-color` | Disable colored output |
 | `-h`, `--help` | Show help and exit |
@@ -150,6 +155,7 @@ newest `/root/moriarty-backup.*`.
 - Spare `systemd.link` rules created by older Moriarty versions are removed, so only the NetworkManager identity layer remains.
 - Settings persist across reboots. The MAC and DHCP identity change after every reboot; the assigned IP address is still chosen by the DHCP server.
 - UFW is not installed or enabled by this script: only its sysctl override file is aligned.
+- `--audit-network` and `--audit-security` are separate, read-only diagnostics. They do not configure a firewall, block DNS bypasses, install microcode, or replace a vulnerability scanner.
 - Verification is a functional check, not a security audit; successful DNS resolution does not prove that no traffic leaks outside the proxy.
 
 > [!WARNING]

@@ -44,6 +44,17 @@ run() {
   fi
 }
 
+print_indented_excerpt() {
+  local output=$1 limit=${2:-8}
+  [[ -n "$output" ]] || return 0
+  printf '%s\n' "$output" | awk -v limit="$limit" '
+    NR <= limit { print "    " $0 }
+    END {
+      if (NR > limit) printf "    ... (%d additional line(s))\n", NR - limit
+    }
+  '
+}
+
 restore_valid_base64_field() {
   local encoded=$1 roundtrip
   [[ "$encoded" =~ ^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$ ]] || return 1

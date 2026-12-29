@@ -98,6 +98,144 @@ pass 'dry-run exits 0'
 assert_exit 1 "$PROG_DIR/moriarty.sh" --bogus-option
 pass 'unknown option exits 1'
 
+# Read-only network audit classifies socket bind addresses and inspects firewall/DNS state.
+audit_bin="$WORK_DIR/network-audit-bin"
+audit_root="$WORK_DIR/network-audit-root"
+mkdir -p "$audit_bin" "$audit_root/etc"
+cat >"$audit_root/etc/resolv.conf" <<'RESOLV'
+nameserver 127.0.0.1
+options edns0
+RESOLV
+cat >"$audit_bin/ss" <<'MOCK'
+#!/usr/bin/env bash
+[[ "$*" == '-H -lntup' ]] || exit 2
+cat <<'SOCKETS'
+tcp LISTEN 0 4096 127.0.0.1:631 0.0.0.0:* users:(("cupsd",pid=100,fd=7))
+tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=20,fd=3))
+tcp LISTEN 0 128 [::]:80 [::]:* users:(("nginx",pid=30,fd=3))
+udp UNCONN 0 0 192.0.2.10:5353 0.0.0.0:* users:(("avahi",pid=40,fd=5))
+SOCKETS
+MOCK
+cat >"$audit_bin/ufw" <<'MOCK'
+#!/usr/bin/env bash
+printf 'Status: active\nLogging: on (low)\nDefault: deny (incoming), allow (outgoing)\n'
+MOCK
+cat >"$audit_bin/firewall-cmd" <<'MOCK'
+#!/usr/bin/env bash
+printf 'not running\n' >&2
+exit 252
+MOCK
+cat >"$audit_bin/nft" <<'MOCK'
+#!/usr/bin/env bash
+cat <<'RULESET'
+table inet filter {
+  chain input {
+    type filter hook input priority filter; policy drop;
+  }
+}
+RULESET
+MOCK
+cat >"$audit_bin/iptables-save" <<'MOCK'
+#!/usr/bin/env bash
+printf '*filter\n:INPUT ACCEPT [0:0]\n-A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\nCOMMIT\n'
+MOCK
+cat >"$audit_bin/ip6tables-save" <<'MOCK'
+#!/usr/bin/env bash
+printf '*filter\n:INPUT DROP [0:0]\nCOMMIT\n'
+MOCK
+cat >"$audit_bin/resolvectl" <<'MOCK'
+#!/usr/bin/env bash
+printf 'Global: 127.0.0.1\nLink 2 (enp1s0): 192.0.2.1\n'
+MOCK
+chmod +x "$audit_bin/"*
+if MORIARTY_ROOT="$audit_root" PATH="$audit_bin:$PATH" "$PROG_DIR/moriarty.sh" --audit-network >"$WORK_DIR/network-audit.out" 2>&1; then
+  if grep -q '\[LOOPBACK\].*127.0.0.1:631' "$WORK_DIR/network-audit.out" &&
+    grep -q '\[WILDCARD\].*0.0.0.0:22' "$WORK_DIR/network-audit.out" &&
+    grep -q '\[WILDCARD\].*\[::\]:80' "$WORK_DIR/network-audit.out" &&
+    grep -q '\[BOUND\].*192.0.2.10:5353' "$WORK_DIR/network-audit.out" &&
+    grep -q 'UFW: active' "$WORK_DIR/network-audit.out" &&
+    grep -q 'base chains with input/forward/output hooks: 1' "$WORK_DIR/network-audit.out" &&
+    grep -q 'iptables IPv4: INPUT policy=ACCEPT; INPUT rules=1' "$WORK_DIR/network-audit.out" &&
+    grep -q 'iptables IPv6: INPUT policy=DROP; INPUT rules=0' "$WORK_DIR/network-audit.out" &&
+    grep -q 'nameserver: 127.0.0.1' "$WORK_DIR/network-audit.out" &&
+    grep -q 'not proof of Internet reachability' "$WORK_DIR/network-audit.out"; then
+    pass 'network audit classifies binds and reports firewall/resolver state without claiming Internet reachability'
+  else
+    fail 'network audit classifies binds and reports firewall/resolver state without claiming Internet reachability'
+    cat "$WORK_DIR/network-audit.out" >&2
+  fi
+else
+  fail 'network audit runs without root and does not modify host state'
+  cat "$WORK_DIR/network-audit.out" >&2
+fi
+
+# Explicitly verify IPv6 wildcard and address-with-zone parsing.
+if [[ "$(bash -c 'source "$1/lib/network-audit.sh"; network_audit_scope "[::]:80"' _ "$PROG_DIR")" == wildcard ]] &&
+  [[ "$(bash -c 'source "$1/lib/network-audit.sh"; network_audit_scope "[fe80::1%eth0]:22"' _ "$PROG_DIR")" == bound ]]; then
+  pass 'network audit classifies bracketed IPv6 wildcard and scoped addresses'
+else
+  fail 'network audit classifies bracketed IPv6 wildcard and scoped addresses'
+fi
+
+# Security audit reports vendor-specific microcode context without claiming early loading.
+security_bin="$WORK_DIR/security-audit-bin"
+security_root="$WORK_DIR/security-audit-root"
+mkdir -p "$security_bin" "$security_root/proc"
+cat >"$security_root/proc/cpuinfo" <<'CPUINFO'
+vendor_id : GenuineIntel
+model name : Intel(R) Xeon(R) CPU
+microcode : 0x2f
+CPUINFO
+cat >"$security_bin/pacman" <<'MOCK'
+#!/usr/bin/env bash
+[[ "$1" == -Q ]] || exit 2
+case "$2" in
+  intel-ucode) printf 'intel-ucode 20261115-1\n' ;;
+  *) exit 1 ;;
+esac
+MOCK
+cat >"$security_bin/timeout" <<'MOCK'
+#!/usr/bin/env bash
+while [[ "$1" == -* ]]; do shift; done
+shift
+exec "$@"
+MOCK
+cat >"$security_bin/arch-audit" <<'MOCK'
+#!/usr/bin/env bash
+printf 'openssl CVE-2026-0001 (medium)\n'
+exit 1
+MOCK
+cat >"$security_bin/journalctl" <<'MOCK'
+#!/usr/bin/env bash
+[[ "$*" == "-k -b --no-pager --grep=microcode:" ]] || exit 2
+printf 'kernel: microcode: Current revision: 0x2f\n'
+printf 'kernel: microcode: Updated early from: 0x1d\n'
+MOCK
+chmod +x "$security_bin/"*
+if MORIARTY_ROOT="$security_root" PATH="$security_bin:$PATH" "$PROG_DIR/moriarty.sh" --audit-security >"$WORK_DIR/security-audit.out" 2>&1; then
+  if grep -q 'vendor: GenuineIntel' "$WORK_DIR/security-audit.out" &&
+    grep -q 'intel-ucode .*20261115' "$WORK_DIR/security-audit.out" &&
+    grep -q 'Early initramfs loading is not inferred' "$WORK_DIR/security-audit.out" &&
+    grep -q 'early-load log evidence (current boot)' "$WORK_DIR/security-audit.out" &&
+    grep -q '\[reported\] kernel log contains an early microcode update' "$WORK_DIR/security-audit.out" &&
+    grep -q 'openssl CVE-2026-0001' "$WORK_DIR/security-audit.out" &&
+    grep -q 'does not reinterpret its exit code' "$WORK_DIR/security-audit.out"; then
+    pass 'security audit checks CPU vendor package and displays Arch advisory output conservatively'
+  else
+    fail 'security audit checks CPU vendor package and displays Arch advisory output conservatively'
+    cat "$WORK_DIR/security-audit.out" >&2
+  fi
+else
+  fail 'security audit is read-only and tolerates arch-audit advisory exit status'
+  cat "$WORK_DIR/security-audit.out" >&2
+fi
+
+if assert_exit 1 "$PROG_DIR/moriarty.sh" --audit-network --audit-security; then
+  pass 'network and security audits reject ambiguous combined mode'
+else
+  fail 'network and security audits reject ambiguous combined mode'
+fi
+
 # Contradictory component flags are rejected before any change.
 assert_exit 1 "$PROG_DIR/moriarty.sh" --skip-network --force-profile-dns
 pass 'skip-network rejects force-profile-dns'
@@ -1407,7 +1545,7 @@ else
 fi
 
 # Restore must use the shared canonical Base64 validator, not a local copy.
-if ! grep -Eq '(^|[[:space:]])valid_base64_field([[:space:]]|\\()' "$PROG_DIR/moriarty-restore.sh" &&
+if ! grep -Eq '(^|[[:space:]])valid_base64_field([[:space:]]|[(])' "$PROG_DIR/moriarty-restore.sh" &&
   grep -q 'restore_valid_base64_field "$encoded"' "$PROG_DIR/moriarty-restore.sh" &&
   grep -q 'restore_valid_base64_field "$fragment_b64"' "$PROG_DIR/moriarty-restore.sh"; then
   pass 'restore reuses the shared Base64 snapshot validator'

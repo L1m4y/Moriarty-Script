@@ -91,6 +91,44 @@ A failure exits non-zero and is visible in the journal/`systemctl --failed`;
 it does not silently switch resolvers. Review `server_names` in
 `/etc/dnscrypt-proxy/dnscrypt-proxy.toml` and re-run Moriarty to recover.
 
+## Read-only diagnostics
+
+These commands are separate from `--check` and do not require root. They do
+not write configuration, start/stop services, install packages or change rules.
+
+```bash
+bash moriarty.sh --audit-network
+bash moriarty.sh --audit-security
+```
+
+- `--audit-network` lists TCP/UDP listening sockets using `ss`, classifies
+  loopback, wildcard and specific-address binds, inspects UFW/firewalld,
+  nftables and IPv4/IPv6 iptables state when their tools are available and
+  permissions allow, and reports the configured resolver path plus
+  `resolvectl dns`. Process attribution may be incomplete without root. A wildcard or
+  non-loopback bind is not proof that a port is reachable from the Internet:
+  routing, NAT, upstream filtering and firewall policy also determine reachability.
+- `--audit-security` identifies the CPU vendor and current microcode revision,
+  checks the corresponding `intel-ucode` or `amd-ucode` package with pacman,
+  and runs `arch-audit` only when installed. The advisory query may access the
+  Arch Security Team data source and is bounded to 30 seconds. Moriarty displays
+  the utility's exit status/output without reinterpreting it as a vulnerability count.
+- Package presence and the running revision do **not** prove that early
+  microcode is included in the initramfs or loaded at the earliest boot stage.
+  Verify the actual image and bootloader entry with
+  `lsinitcpio --early /path/to/initramfs`. The report also inspects current-boot
+  `journalctl` microcode messages: an explicit “Updated early from” line is
+  positive evidence; its absence is inconclusive when no newer update was needed.
+  A custom kernel/bootloader may need separate configuration.
+- These diagnostics are inventories, not enforcement. They do not set firewall
+  policy, guarantee DNS leak prevention, or provide a complete browser/network
+  fingerprinting assessment.
+
+For fixture testing, `MORIARTY_ROOT` also redirects the audit's
+`/etc/resolv.conf` and `/proc/cpuinfo` reads. Live commands such as `ss`,
+`nft`, `pacman` and `arch-audit` still inspect the running host; tests must
+mock those commands.
+
 ## Post-run checks
 
 ```bash

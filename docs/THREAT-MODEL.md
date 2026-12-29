@@ -20,7 +20,8 @@ which actor, and under which conditions.
 - Anonymity or resistance to a global adversary.
 - Protection against a compromised root account, malicious firmware, physical
   access, or a compromised upstream resolver.
-- Firewalling, intrusion detection, or application sandboxing.
+- Firewalling, intrusion detection, or application sandboxing. The new audit
+  modes report state; they do not enforce firewall policy or prevent DNS bypass.
 - Patching kernel or application vulnerabilities.
 
 ## Actors and assumptions
@@ -52,6 +53,7 @@ workstation, system-wide DNS through `resolv.conf`, and no VPN or Tor in front.
 | Module blacklist (`install ... /bin/false`) | On-demand loading of uncommon protocol and filesystem handlers by unprivileged or accidental paths | Modules already loaded, built-in drivers, privileged `insmod`, vulnerabilities in in-use modules | Not a CVE fix; can break ISO/squashfs mounts, exotic filesystems, and some VPN or container setups |
 | Avahi publishing disabled | mDNS announcements of hostname, addresses, and services to the local link | Active scanning, ARP/DHCP visibility, other announcing services (SSH, Samba), multicast queries the host still sends | Avahi must accept `disable-publishing` in `[publish]`; the service must be running in query-only mode |
 | UFW sysctl alignment | UFW overriding Moriarty's `rp_filter`/`log_martians` values | Any actual firewalling | UFW is neither installed nor enabled by Moriarty; only its sysctl file is aligned |
+| Read-only diagnostics (`--audit-network`, `--audit-security`) | Visibility into local listening sockets, reported firewall state, resolver routing, CPU microcode package state and Arch advisories | Internet reachability, complete DNS leak prevention, all vulnerabilities, browser fingerprinting or firewall enforcement | `ss` bind addresses do not prove external reachability; tools may be absent or permission-limited; `arch-audit` uses Arch Security Team data and is not a full scanner; an installed microcode package does not prove early initramfs loading |
 | Backups and restore | Loss of the previous configuration after a failed or unwanted apply | Confidentiality of the backup contents, off-system disaster recovery | Backups live under `/root` with `0700`/`0600`; the manifest is SHA-256 checked; anyone with root can read them |
 
 ## Reversibility

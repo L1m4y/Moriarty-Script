@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.5.0
+
+### Added
+- Added `--audit-network`, a read-only inventory of TCP/UDP listeners,
+  firewall-manager/ruleset state, and system resolver routing.
+- Added `--audit-security`, a read-only CPU microcode package/revision report
+  and optional time-bounded `arch-audit` invocation.
+- Added mocked regression coverage and integrated both audit libraries into
+  syntax, ShellCheck, shfmt and CI checks.
+
+### Notes
+- Audit reports distinguish bind scope from actual Internet reachability and
+  do not claim that a detected firewall blocks all traffic.
+- Microcode package presence does not prove early initramfs loading. Neither
+  audit mode applies configuration or installs software.
+
 ## 2.4.14
 
 ### Fixed

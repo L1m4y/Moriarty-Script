@@ -16,7 +16,10 @@ profile mismatches, missing files and skipped components are all exercised.
 When run as root it also creates synthetic v2 backups to check manifest
 checksums, ownership, permissions, path allow-listing, and symlink rejection,
 plus strict v2 field validation (bad `created` checksum, empty/extra columns,
-invalid or altered symlink payloads — all rejected before any write) and a real
+invalid or altered symlink payloads — all rejected before any write), and mocked
+read-only network/security audit cases (loopback/wildcard/specific binds,
+firewall tools, resolver output, CPU vendor/package detection, current-boot early-microcode journal evidence and
+bounded `arch-audit` output), plus a real
 restore against an isolated `MORIARTY_ROOT` with mocked service tools
 (regular files, symlinks, `created` removal, NetworkManager/sysctl/systemd
 replay, no temp files left).
@@ -26,8 +29,10 @@ verification fails closed, and `--dry-run` reports component skips. It uses a
 private temporary directory and has no dependency beyond bash, coreutils,
 `awk`, and `util-linux`.
 
-CI runs two jobs: shellcheck/shfmt on Ubuntu, and `tests/run.sh` as root inside
-an `archlinux:latest` container.
+CI runs two jobs: Bash syntax, ShellCheck and shfmt on Ubuntu, and
+`tests/run.sh` as root inside an `archlinux:latest` container. The audit tests
+use command mocks; they do not exercise a live firewall, external DNS path,
+bootloader or Arch Security Team availability.
 
 ### What CI does not cover
 
