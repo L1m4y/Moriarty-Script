@@ -87,6 +87,16 @@ validate_auxiliary_snapshots() {
     done <"$file"
   fi
 
+  file="$BACKUP_DIR/ufw-state.tsv"
+  if [[ -e "$file" ]]; then
+    [[ ! -L "$file" && -f "$file" ]] ||
+      die 'UFW state snapshot must be a regular file'
+    awk 'NR == 1 && ($0 == "active" || $0 == "inactive") { next }
+      { bad=1 }
+      END { if (NR != 1) bad=1; exit bad }' "$file" ||
+      die 'malformed UFW state snapshot: expected exactly one active/inactive value'
+  fi
+
   file="$BACKUP_DIR/systemd-units.tsv"
   if [[ -f "$file" ]]; then
     awk -F '\t' '(NF != 3 && NF != 4) { bad=1 } END { exit bad }' "$file" ||
@@ -328,7 +338,8 @@ main() {
     "$BACKUP_DIR/systemd-units.tsv" \
     "$BACKUP_DIR/sysctl-runtime.tsv" \
     "$BACKUP_DIR/networkmanager-profiles.tsv" \
-    "$BACKUP_DIR/networkmanager-identity.tsv"; do
+    "$BACKUP_DIR/networkmanager-identity.tsv" \
+    "$BACKUP_DIR/ufw-state.tsv"; do
     [[ -e "$state_file" ]] || continue
     [[ ! -L "$state_file" ]] || die "state file must not be a symbolic link: $state_file"
     [[ -f "$state_file" ]] || die "state file is not a regular file: $state_file"
