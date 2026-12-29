@@ -2069,6 +2069,9 @@ main() {
   # Capture after package installation so newly installed units are recorded as
   # disabled/inactive rather than not-found and can be restored on rollback.
   capture_service_state
+  if ((ENABLE_FIREWALL)); then
+    capture_ufw_firewall_state
+  fi
 
   # Verify signed resolver metadata before any Moriarty-managed host changes.
   if ! ((SKIP_DNS)); then
