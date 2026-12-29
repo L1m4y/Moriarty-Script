@@ -10,6 +10,23 @@ systemd_unit_enabled() {
   esac
 }
 
+capture_ufw_firewall_state() {
+  local status state
+  command -v ufw >/dev/null 2>&1 ||
+    die 'ufw is unavailable; cannot capture the original firewall state'
+  status=$(ufw status 2>&1) ||
+    die "cannot capture the original UFW state: $status"
+  if grep -Eq '^Status:[[:space:]]+active([[:space:]]|$)' <<<"$status"; then
+    state=active
+  elif grep -Eq '^Status:[[:space:]]+inactive([[:space:]]|$)' <<<"$status"; then
+    state=inactive
+  else
+    die 'UFW returned an unrecognized status; refusing to enable firewall without a valid restore snapshot'
+  fi
+  printf '%s\n' "$state" >"$BACKUP_DIR/ufw-state.tsv"
+  chmod 0600 "$BACKUP_DIR/ufw-state.tsv"
+}
+
 preflight_chrony_nts() {
   local unit
   for unit in ntpd.service ntpsec.service openntpd.service; do
