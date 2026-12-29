@@ -47,7 +47,8 @@ restore_networkmanager_identity_field_allowed() {
 restore_systemd_unit_allowed() {
   case "${1:-}" in
     dnscrypt-proxy.service | dnscrypt-proxy.socket | NetworkManager.service | \
-      systemd-resolved.service | avahi-daemon.service)
+      systemd-resolved.service | avahi-daemon.service | chronyd.service | \
+      systemd-timesyncd.service | ufw.service)
       return 0
       ;;
     *) return 1 ;;
@@ -73,7 +74,9 @@ allowed_path() {
       /etc/systemd/resolved.conf.d/99-moriarty-dns.conf | \
       /etc/systemd/resolved.conf.d/moriarty-dns.conf | \
       /etc/avahi/avahi-daemon.conf | \
-      /etc/ufw/sysctl.conf)
+      /etc/ufw/sysctl.conf | \
+      /etc/chrony.conf | /etc/default/ufw | /etc/ufw/ufw.conf | \
+      /etc/ufw/user.rules | /etc/ufw/user6.rules)
       return 0
       ;;
     *) return 1 ;;

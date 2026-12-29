@@ -10,9 +10,10 @@ which actor, and under which conditions.
 - **Reduce host attack surface**: fewer kernel information leaks, fewer rare
   protocol handlers reachable, fewer unprivileged primitives available to an
   attacker who already runs code.
-- **Reduce network metadata exposure**: keep DNS queries off the local network
-  and away from the ISP resolver, and avoid advertising the hardware identity
-  across sessions.
+- **Reduce network metadata exposure**: keep system DNS queries off the local
+  network when they use dnscrypt-proxy, avoid advertising hardware identity
+  across sessions, and optionally authenticate time synchronization and apply
+  a conservative inbound host firewall.
 - **Stay recoverable**: back up every managed file and provide a restore path.
 
 ## Non-goals
@@ -20,8 +21,9 @@ which actor, and under which conditions.
 - Anonymity or resistance to a global adversary.
 - Protection against a compromised root account, malicious firmware, physical
   access, or a compromised upstream resolver.
-- Firewalling, intrusion detection, or application sandboxing. The new audit
-  modes report state; they do not enforce firewall policy or prevent DNS bypass.
+- Intrusion detection, application sandboxing, egress filtering, or a DNS
+  kill switch. The optional UFW profile is a basic inbound host firewall; it
+  allows outbound traffic and does not prevent DNS bypass.
 - Patching kernel or application vulnerabilities.
 
 ## Actors and assumptions
@@ -31,7 +33,7 @@ which actor, and under which conditions.
 | Passive observer on the local link (Wi-Fi, LAN) | Partially | MAC addresses, mDNS/LLMNR traffic, plaintext DNS, destination IPs, SNI | DNS content hidden; mDNS announcements suppressed; MAC stable per boot, not per network join |
 | ISP or recursive resolver | Partially | DNS names and timings when queries are not encrypted | Queries routed through dnscrypt/DoH, assuming no bypass |
 | Access point or network operator | Partially | Association logs, DHCP leases, traffic volume and timing, SNI | Per-boot MAC and DHCP identifiers; traffic metadata still visible |
-| Opportunistic remote attacker | Partially | Exploits against exposed services and kernel primitives | Hardening raises the bar; it is not a security boundary |
+| Opportunistic remote attacker | Partially | Exploits against exposed services and kernel primitives | Hardening raises the bar; the optional UFW profile reduces unsolicited inbound reachability, but is not a security boundary |
 | Local unprivileged user | Partially | Kernel information, some attack primitives | `kptr_restrict`, `dmesg_restrict`, BPF/io_uring restrictions |
 | Root, physical access, malicious firmware | No | Everything | Out of scope |
 
@@ -54,6 +56,9 @@ workstation, system-wide DNS through `resolv.conf`, and no VPN or Tor in front.
 | Avahi publishing disabled | mDNS announcements of hostname, addresses, and services to the local link | Active scanning, ARP/DHCP visibility, other announcing services (SSH, Samba), multicast queries the host still sends | Avahi must accept `disable-publishing` in `[publish]`; the service must be running in query-only mode |
 | UFW sysctl alignment | UFW overriding Moriarty's `rp_filter`/`log_martians` values | Any actual firewalling | UFW is neither installed nor enabled by Moriarty; only its sysctl file is aligned |
 | Read-only diagnostics (`--audit-network`, `--audit-security`) | Visibility into local listening sockets, reported firewall state, resolver routing, CPU microcode package state and Arch advisories | Internet reachability, complete DNS leak prevention, all vulnerabilities, browser fingerprinting or firewall enforcement | `ss` bind addresses do not prove external reachability; tools may be absent or permission-limited; `arch-audit` uses Arch Security Team data and is not a full scanner; an installed microcode package does not prove early initramfs loading |
+| Chrony NTS (`--enable-chrony-nts`) | On-path attackers forging or modifying NTP time responses; unauthenticated time sources | Traffic timing/metadata, server compromise, packet dropping/delay, incorrect trusted server time | Uses TLS-based NTS-KE and authenticated NTP extensions; requires correct-enough initial clock, working certificate validation, TCP 4460 and UDP 123; `authselectmode require` prevents fallback to unauthenticated sources |
+| UFW host firewall (`--enable-firewall`) | Unsolicited inbound connections to services, when the firewall is enabled and rules apply | Outbound DNS/DoH bypass, egress attacks, Docker-managed forwarding paths, other hosts, application vulnerabilities | Default deny incoming, allow outgoing, deny routed; IPv6 enabled. Existing active UFW is left untouched. Refuses competing managers/non-empty rulesets and guards detected SSH sessions. Not a DNS kill switch or VPN kill switch |
+| Time/fingerprint diagnostics (`--audit-time`, `--audit-fingerprint`) | Visibility into time-daemon state, NTS authentication metadata and selected host fingerprint inputs | Does not reduce fingerprintability, inspect browser profiles, or change time/network settings | Read-only inventories. Browser fingerprinting includes browser-visible features (fonts, canvas/WebGL, screen, language, APIs); use browser-level defenses and tests |
 | Backups and restore | Loss of the previous configuration after a failed or unwanted apply | Confidentiality of the backup contents, off-system disaster recovery | Backups live under `/root` with `0700`/`0600`; the manifest is SHA-256 checked; anyone with root can read them |
 
 ## Reversibility

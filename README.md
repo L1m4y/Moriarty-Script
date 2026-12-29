@@ -74,6 +74,10 @@ sudo bash moriarty.sh            # apply
 sudo bash moriarty.sh --dry-run # show what would change first
 bash moriarty.sh --audit-network # inspect listeners, firewall and DNS routing
 bash moriarty.sh --audit-security # inspect microcode and Arch advisories
+bash moriarty.sh --audit-time # inspect clock synchronisation and NTS state
+bash moriarty.sh --audit-fingerprint # inspect host TCP/IP fingerprint inputs
+sudo bash moriarty.sh --enable-chrony-nts # opt in to authenticated NTS time
+sudo bash moriarty.sh --enable-firewall # opt in to the UFW host firewall
 ```
 
 Restore the files changed by an apply:
@@ -90,9 +94,18 @@ sudo ./moriarty-restore.sh /root/moriarty-backup.<timestamp>
 - Arch Linux or a compatible derivative (`pacman`, `systemd`, `NetworkManager`)
 - Root privileges (`sudo`)
 - When DNS is enabled, Moriarty refuses active competing network managers (`systemd-networkd`, `dhcpcd` (including instances), `ConnMan`, `netctl`) and iwd's built-in network configuration. iwd remains compatible as a NetworkManager Wi-Fi backend when `EnableNetworkConfiguration` is disabled.
-- Keep `lib/common.sh`, `lib/restore-policy.sh`, `lib/network-audit.sh` and
-  `lib/security-audit.sh` alongside both scripts; they provide shared restore
-  operations, the managed-path policy and the read-only audit modules.
+- Keep `lib/common.sh`, `lib/restore-policy.sh`, `lib/network-audit.sh`,
+  `lib/security-audit.sh`, `lib/time-audit.sh`, `lib/fingerprint-audit.sh` and
+  `lib/network-controls.sh` alongside both scripts; they provide shared restore
+  operations, the managed-path policy, audit modules and optional controls.
+
+`--enable-chrony-nts` is opt-in: it configures Chrony to require authenticated
+NTS sources and disables `systemd-timesyncd` while Chrony owns time sync.
+`--enable-firewall` is also opt-in: it installs UFW plus the iptables/nftables
+tools and applies deny-incoming, allow-outgoing and deny-routed defaults with
+IPv6 enabled. Existing active UFW policy is left untouched. The firewall is
+**not** a DNS kill switch: outbound DNS and browser DoH remain possible, so this
+option does not prevent DNS bypass or leaks. Neither option promises anonymity.
 
 `MORIARTY_ROOT` is a test-only filesystem prefix. It confines backup discovery
 and file targets, but does not virtualize the host kernel, NetworkManager or
@@ -154,8 +167,8 @@ newest `/root/moriarty-backup.*`.
 - `--check` audits hardening sysctl, the enabled performance profile, NetworkManager identity and effective `main.dns`, IPv4/IPv6 profile DNS, DNS service and resolution path, module rules, Avahi `[publish]`, and UFW's sysctl file. Any `ERROR` (mismatch, missing file, rejected value, inactive DNS) makes it exit non-zero; components omitted with `--skip-*` are not reported as failures.
 - Spare `systemd.link` rules created by older Moriarty versions are removed, so only the NetworkManager identity layer remains.
 - Settings persist across reboots. The MAC and DHCP identity change after every reboot; the assigned IP address is still chosen by the DHCP server.
-- UFW is not installed or enabled by this script: only its sysctl override file is aligned.
-- `--audit-network` and `--audit-security` are separate, read-only diagnostics. They do not configure a firewall, block DNS bypasses, install microcode, or replace a vulnerability scanner.
+- By default UFW is not installed or enabled; only its sysctl override file is aligned. The explicit `--enable-firewall` option is the exception and applies the documented basic inbound profile.
+- `--audit-network`, `--audit-security`, `--audit-time` and `--audit-fingerprint` are separate, read-only diagnostics. They do not spoof host/browser fingerprints or prevent DNS bypasses; `--audit-security` does not install microcode or replace a vulnerability scanner.
 - Verification is a functional check, not a security audit; successful DNS resolution does not prove that no traffic leaks outside the proxy.
 
 > [!WARNING]

@@ -340,6 +340,7 @@ main() {
   # Validate snapshot contents before restoring any managed file. Metadata
   # checks alone are not sufficient: malformed payloads must not abort midway.
   validate_auxiliary_snapshots
+  restore_ufw_firewall_state || warn 'UFW rules could not be reverted to the saved inactive state.'
 
   log 'Restoring managed files:'
   while IFS=$'\t' read -r action path extra || [[ -n "${action:-}${path:-}${extra:-}" ]]; do
@@ -390,7 +391,7 @@ main() {
     run nmcli general reload || warn 'NetworkManager reload failed'
   fi
 
-  for unit in NetworkManager.service systemd-resolved.service dnscrypt-proxy.service avahi-daemon.service; do
+  for unit in NetworkManager.service systemd-resolved.service dnscrypt-proxy.service avahi-daemon.service chronyd.service systemd-timesyncd.service ufw.service; do
     run systemctl try-restart "$unit" || true
   done
   restore_systemd_states || warn 'systemd service-state restoration was incomplete.'

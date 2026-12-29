@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.6.0
+
+### Added
+- Added read-only `--audit-time` and `--audit-fingerprint` diagnostics for
+  Chrony/NTS state and selected host TCP/IP fingerprint inputs.
+- Added opt-in `--enable-chrony-nts`, using Chrony's authenticated NTS sources
+  and requiring authenticated source selection.
+- Added opt-in `--enable-firewall` with UFW deny-incoming/allow-outgoing/
+  deny-routed defaults, IPv6 support, manager/ruleset preflight and SSH
+  lockout protection.
+- Added rollback/restore integration, mocked regression coverage and CI
+  inclusion for the new audit and control modules.
+
+### Fixed
+- Install the nftables userspace tool when the optional firewall is selected,
+  so the ruleset preflight does not fail on hosts without the `nft` command.
+- Verify NTS key establishment using non-zero KeyID, AEAD type and key length;
+  a partial authentication row is no longer reported as a successful exchange.
+- Remove duplicated source paths from Makefile lint/format targets.
+
+### Notes
+- UFW is a basic inbound firewall, not an egress filter, DNS anti-leak rule set
+  or VPN kill switch. Outbound DNS and HTTPS-based DoH remain permitted.
+- Host fingerprint diagnostics do not spoof TCP/IP or browser properties and
+  do not produce a browser uniqueness score.
+- Chrony NTS requires a sufficiently accurate initial clock and working
+  outbound NTS-KE/NTP connectivity.
+
 ## 2.5.0
 
 ### Added

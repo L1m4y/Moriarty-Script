@@ -45,7 +45,7 @@ bootloader or Arch Security Team availability.
   end-to-end; `--skip-*` is covered through `--dry-run` output and `--check`
   fixtures, not by a real apply. The cloud VM/reboot/real-NetworkManager
   scenarios below are still mandatory before release.
-- Nothing is tested against real hardware, Wi-Fi, IPv6, 802.1X, or a reboot.
+- Nothing is tested against real hardware, Wi-Fi, IPv6, 802.1X, an actual NTS server, a live UFW ruleset or a reboot.
 
 CI proves that the code is syntactically valid and that the manifest validation
 logic behaves as intended. It does not prove that a full apply works.
@@ -78,6 +78,10 @@ says **pending** and must not be read as a passing result.
 | I18 | Resolver drift after list refresh | Older cached list with a resolver later removed/changed | `--check-resolvers` (timer) exits non-zero and names the resolver; no silent switch | pending |
 | I19 | LAN discovery / IPv6-only | LAN with NAS/printer; IPv6-only network | `.local`/short names limitations documented and detected; IPv6-only shows upstreams/bootstrap unreachable instead of silent plaintext fallback | pending |
 | I20 | `--dry-run` fidelity | Each `--skip-*` combination | listed files/connectivity/pending-reboot match the real apply; no changes made | pending |
+| I21 | Chrony NTS | Accurate RTC and reachable NTS servers | TCP 4460 NTS-KE succeeds; `chronyc -N authdata` has non-zero KeyID/type/key length; no unauthenticated source selected; restore returns prior time service state | pending |
+| I22 | UFW first enable | Clean local Arch host with no existing ruleset | IPv4/IPv6 default policies match; outgoing connectivity remains; inbound probes are blocked; restore returns original service/config state | pending |
+| I23 | UFW SSH safety and conflicts | SSH session, active nftables/firewalld or pre-existing rules | SSH exception is scoped to peer/port; missing SSH context and competing/non-empty rulesets abort before host changes | pending |
+| I24 | DNS bypass limitation | UFW enabled with default allow outgoing | demonstrate direct DNS/DoT/DoH are not blocked; docs must not claim DNS anti-leak protection | pending |
 
 ## How to record evidence
 

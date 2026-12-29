@@ -25,6 +25,11 @@ AUDIT_NETWORK=0
 AUDIT_SECURITY=0
 AUDIT_TIME=0
 AUDIT_FINGERPRINT=0
+ENABLE_CHRONY_NTS=0
+ENABLE_FIREWALL=0
+FIREWALL_ALREADY_ACTIVE=0
+SSH_PEER=''
+SSH_PORT=''
 ASSUME_YES=0
 USE_COLOR=1
 ROLLBACK_ON_ERROR=1
@@ -77,6 +82,8 @@ source "$SCRIPT_DIR/lib/security-audit.sh"
 source "$SCRIPT_DIR/lib/time-audit.sh"
 # shellcheck source=lib/fingerprint-audit.sh
 source "$SCRIPT_DIR/lib/fingerprint-audit.sh"
+# shellcheck source=lib/network-controls.sh
+source "$SCRIPT_DIR/lib/network-controls.sh"
 
 section() { printf '\n%s== %s ==%s\n' "$BOLD" "$*" "$RESET"; }
 
@@ -125,6 +132,8 @@ Safety:
   --audit-security          Read-only CPU microcode and Arch advisory audit
   --audit-time              Read-only time-sync and NTS authentication audit
   --audit-fingerprint       Read-only host TCP/IP fingerprint-surface audit
+  --enable-chrony-nts       Opt in to authenticated NTS time via Chrony
+  --enable-firewall         Opt in to a conservative UFW host firewall
   -y, --yes                 Do not ask for confirmation
       --no-color            Disable colored output
   -h, --help                Show this help and exit
@@ -1517,6 +1526,7 @@ capture_service_state() {
   local -a units=(
     dnscrypt-proxy.service dnscrypt-proxy.socket
     NetworkManager.service systemd-resolved.service avahi-daemon.service
+    chronyd.service systemd-timesyncd.service ufw.service
   )
   : >"$BACKUP_DIR/systemd-units.tsv"
   chmod 0600 "$BACKUP_DIR/systemd-units.tsv"
@@ -1544,6 +1554,7 @@ rollback_changes() {
   ((CHANGES_STARTED)) || return 0
   CHANGES_STARTED=0
   warn 'A phase failed; rolling back configuration changes from this run.'
+  restore_ufw_firewall_state || rollback_ok=0
   if [[ -f "$MANIFEST" ]]; then
     while IFS=$'\t' read -r action path _; do
       case "$action" in
@@ -1622,23 +1633,27 @@ print_summary() {
 }
 
 dry_run_plan() {
-  local dns='' modules='' network='' identity='' avahi='' ufw=''
+  local dns='' modules='' network='' identity='' avahi='' ufw='' chrony='' firewall=''
   ((SKIP_DNS)) && dns=' (skipped by --skip-dns)'
   ((SKIP_MODULES)) && modules=' (skipped by --skip-modules)'
   ((SKIP_NETWORK)) && network=' (skipped by --skip-network; DNS needs effective dns=none)'
   ((SKIP_IDENTITY)) && identity=' (identity skipped by --skip-identity)'
   ((SKIP_AVAHI)) && avahi=' (skipped by --skip-avahi)'
   ((SKIP_UFW)) && ufw=' (skipped by --skip-ufw)'
+  ((ENABLE_CHRONY_NTS)) && chrony=' (requested)'
+  ((ENABLE_FIREWALL)) && firewall=' (requested; existing managers/rulesets will be preflighted)'
 
   section "Moriarty $VERSION dry-run (profile: $PROFILE, performance: $PERFORMANCE)"
   log 'The following components would be processed:'
-  log "  [1/7] dependencies: dnscrypt-proxy + bind${dns}"
-  log "  [2/7] sysctl: apply and verify hardening; performance profile: $PERFORMANCE"
-  log "  [3/7] modules: modprobe install /bin/false policy${modules}"
-  log "  [4/7] NetworkManager: stable per-boot identity and profile DNS policy${network}${identity}"
-  log "  [5/7] DNS: dnscrypt-proxy on 127.0.0.1:53, metadata check, resolver switch${dns}"
-  log "  [6/7] resolved/Avahi/UFW: drop-in, publishing, optional sysctl alignment${dns}${avahi}${ufw}"
-  log "  [7/7] verification: sysctl values, resolver paths, NSS and report${dns}"
+  log "  [1/9] dependencies: requested packages (DNS: dnscrypt-proxy + bind${dns}; Chrony: chrony${chrony}; firewall: ufw + iptables + nftables${firewall})"
+  log "  [2/9] sysctl: apply and verify hardening; performance profile: $PERFORMANCE"
+  log "  [3/9] modules: modprobe install /bin/false policy${modules}"
+  log "  [4/9] NetworkManager: stable per-boot identity and profile DNS policy${network}${identity}"
+  log "  [5/9] DNS: dnscrypt-proxy on 127.0.0.1:53, metadata check, resolver switch${dns}"
+  log "  [6/9] resolved/Avahi/UFW sysctl: drop-in, publishing and optional sysctl alignment${dns}${avahi}${ufw}"
+  log "  [7/9] Chrony: NTS-only authenticated sources${chrony}"
+  log "  [8/9] Firewall: UFW default deny incoming, allow outgoing, deny routed${firewall}"
+  log "  [9/9] verification: sysctl, DNS, NTS and firewall state${dns}"
   log ''
   log 'Files that would be written (each backed up first):'
   log '  /etc/sysctl.d/99-moriarty-hardening.conf'
@@ -1662,12 +1677,19 @@ dry_run_plan() {
   fi
   ((SKIP_AVAHI)) || log '  /etc/avahi/avahi-daemon.conf ([publish] disable-publishing=yes, if installed)'
   ((SKIP_UFW)) || log '  /etc/ufw/sysctl.conf (rp_filter/log_martians alignment, if present)'
+  ((ENABLE_CHRONY_NTS)) && log '  /etc/chrony.conf (managed NTS-only marker block)'
+  if ((ENABLE_FIREWALL)); then
+    log '  /etc/default/ufw (IPV6=yes)'
+    log '  /etc/ufw/ufw.conf, user.rules and user6.rules (backed up before changes)'
+  fi
   log ''
   log 'Needs network connectivity:'
-  if ((SKIP_DNS)); then
-    log '  none (DNS phase skipped)'
+  if ((SKIP_DNS)) && ! ((ENABLE_CHRONY_NTS || ENABLE_FIREWALL)); then
+    log '  none (DNS phase skipped); no optional packages requested'
   else
-    log '  pacman package download; signed resolver-list fetch and metadata check'
+    log '  pacman package download for the selected components'
+    ((SKIP_DNS)) || log '  signed resolver-list fetch and metadata check'
+    ((ENABLE_CHRONY_NTS)) && log '  NTS-KE/TLS connectivity to the selected time sources'
   fi
   log ''
   log 'Pending reboot (not fully effective until restart):'
@@ -1779,6 +1801,13 @@ run_check() {
   if ! ((SKIP_UFW)); then
     verify_ufw
   fi
+  if ((ENABLE_CHRONY_NTS)); then
+    verify_chrony_nts
+  fi
+  if ((ENABLE_FIREWALL)); then
+    detect_existing_ufw
+    verify_firewall_profile
+  fi
 
   print_summary
   report_line 'info' "check_errors=$CHECK_ERRORS check_warnings=$CHECK_WARNINGS"
@@ -1800,7 +1829,9 @@ run_check() {
 }
 
 main() {
-  local candidate performance dnscrypt_candidate
+  local candidate performance dnscrypt_candidate packages_count
+  local CHRONY_CANDIDATE=''
+  local -a packages=()
   while (($#)); do
     case "$1" in
       -h | --help)
@@ -1818,6 +1849,8 @@ main() {
       --audit-security) AUDIT_SECURITY=1 ;;
       --audit-time) AUDIT_TIME=1 ;;
       --audit-fingerprint) AUDIT_FINGERPRINT=1 ;;
+      --enable-chrony-nts) ENABLE_CHRONY_NTS=1 ;;
+      --enable-firewall) ENABLE_FIREWALL=1 ;;
       -y | --yes) ASSUME_YES=1 ;;
       --profile)
         (($# >= 2)) || die '--profile requires an argument'
@@ -1883,8 +1916,14 @@ main() {
   if ((audit_count > 1)); then
     die 'choose only one audit mode per invocation'
   fi
+  if ((audit_count > 0 && (ENABLE_CHRONY_NTS || ENABLE_FIREWALL))); then
+    die 'audit modes cannot be combined with --enable-chrony-nts or --enable-firewall'
+  fi
   if (((audit_count > 0) && (CHECK_ONLY || DRY_RUN || CHECK_RESOLVERS))); then
     die 'audit modes cannot be combined with --check, --dry-run or --check-resolvers'
+  fi
+  if ((audit_count > 0 && (ENABLE_CHRONY_NTS || ENABLE_FIREWALL))); then
+    die 'audit modes cannot be combined with --enable-chrony-nts or --enable-firewall'
   fi
   if ((audit_count > 0)); then
     if [[ -n ${MORIARTY_ROOT:-} ]]; then
@@ -1944,6 +1983,12 @@ main() {
   if ! ((SKIP_NETWORK)); then
     require_command nmcli
   fi
+  if ((ENABLE_CHRONY_NTS)); then
+    preflight_chrony_nts
+  fi
+  if ((ENABLE_FIREWALL)); then
+    detect_firewall_state
+  fi
   if ! ((SKIP_MODULES)); then
     require_command modprobe
   fi
@@ -1992,15 +2037,33 @@ main() {
       die 'captured NetworkManager snapshots failed validation; refusing to continue'
   fi
 
-  log '[1/7] Dependencies'
-  if ((SKIP_DNS)); then
-    ok 'DNS phase skipped; no packages installed for it'
-  else
-    timeout --kill-after=10s 300s pacman -S --needed --noconfirm dnscrypt-proxy bind ||
+  log '[1/9] Dependencies'
+  ((SKIP_DNS)) || packages+=(dnscrypt-proxy bind)
+  ((ENABLE_CHRONY_NTS)) && packages+=(chrony)
+  if ((ENABLE_FIREWALL && !FIREWALL_ALREADY_ACTIVE)); then
+    packages+=(ufw iptables nftables)
+  fi
+  packages_count=${#packages[@]}
+  if ((packages_count > 0)); then
+    require_command timeout
+    timeout --kill-after=10s 300s pacman -S --needed --noconfirm "${packages[@]}" ||
       die 'dependency installation failed or exceeded the 300-second limit; check network and pacman mirrors'
+  else
+    ok 'no packages requested by the selected components'
+  fi
+  if ! ((SKIP_DNS)); then
     require_command dnscrypt-proxy
     require_command dig
     ok 'dnscrypt-proxy and bind are installed'
+  fi
+  if ((ENABLE_CHRONY_NTS)); then
+    require_command chronyd
+    require_command chronyc
+  fi
+  if ((ENABLE_FIREWALL && !FIREWALL_ALREADY_ACTIVE)); then
+    require_command ufw
+    preflight_firewall_rules
+    preflight_firewall_ssh
   fi
 
   # Capture after package installation so newly installed units are recorded as
@@ -2011,6 +2074,12 @@ main() {
   if ! ((SKIP_DNS)); then
     build_dnscrypt_config "$dnscrypt_candidate"
     verify_resolver_metadata "$dnscrypt_candidate"
+  fi
+  if ((ENABLE_CHRONY_NTS)); then
+    CHRONY_CANDIDATE=$(mktemp "$BACKUP_DIR/chrony-preflight.XXXXXX") ||
+      die 'cannot create Chrony preflight candidate'
+    register_temp "$CHRONY_CANDIDATE"
+    build_chrony_candidate "$CHRONY_CANDIDATE"
   fi
 
   # ensure_bbr_module can write /etc/modules-load.d, so begin the transaction
@@ -2026,7 +2095,7 @@ main() {
   report_line 'info' "version=$VERSION profile=$PROFILE kernel=$(uname -r)"
   report_line 'info' "backup=$BACKUP_DIR"
 
-  log '[2/7] Applying sysctl hardening profile'
+  log '[2/9] Applying sysctl hardening profile'
   apply_sysctl_profile "$candidate" /etc/sysctl.d/99-moriarty-hardening.conf 'hardening'
   if [[ "$PERFORMANCE" == 'none' ]]; then
     remove_managed_path /etc/sysctl.d/99-moriarty-performance.conf
@@ -2044,7 +2113,7 @@ main() {
     load_and_verify_sysctl /etc/sysctl.d/99-moriarty-hardening.conf
   fi
 
-  log '[3/7] Configuring module blacklist'
+  log '[3/9] Configuring module blacklist'
   if ((SKIP_MODULES)); then
     ok 'module policy skipped'
   else
@@ -2054,7 +2123,7 @@ main() {
     ok 'module policy written (full effect may require reboot)'
   fi
 
-  log '[4/7] Configuring NetworkManager identity policy'
+  log '[4/9] Configuring NetworkManager identity policy'
   if ((SKIP_NETWORK)); then
     ok 'NetworkManager phase skipped; dns=none was verified if DNS is enabled'
   else
@@ -2099,7 +2168,7 @@ EOF
     fi
   fi
 
-  log '[5/7] Configuring encrypted DNS'
+  log '[5/9] Configuring encrypted DNS'
   if ((SKIP_DNS)); then
     ok 'DNS phase skipped'
   else
@@ -2116,7 +2185,7 @@ EOF
     ok 'DNS routing switched to dnscrypt-proxy'
   fi
 
-  log '[6/7] Configuring Avahi and UFW sysctl'
+  log '[6/9] Configuring Avahi and UFW sysctl'
   if ((SKIP_AVAHI)); then
     ok 'Avahi phase skipped'
   else
@@ -2144,9 +2213,29 @@ EOF
     fi
   fi
 
-  log '[7/7] Verifying effective configuration'
+  log '[7/9] Configuring authenticated NTS time'
+  if ((ENABLE_CHRONY_NTS)); then
+    configure_chrony_nts "$CHRONY_CANDIDATE"
+  else
+    ok 'Chrony NTS phase skipped (use --enable-chrony-nts to opt in)'
+  fi
+
+  log '[8/9] Configuring optional UFW firewall'
+  if ((ENABLE_FIREWALL)); then
+    enable_firewall_profile
+  else
+    ok 'firewall phase skipped (use --enable-firewall to opt in)'
+  fi
+
+  log '[9/9] Verifying effective configuration'
   if ! ((SKIP_DNS)); then
     verify_dns
+  fi
+  if ((ENABLE_CHRONY_NTS)); then
+    verify_chrony_nts
+  fi
+  if ((ENABLE_FIREWALL)); then
+    verify_firewall_profile
   fi
   print_summary
   if ((SYSCTL_FAILURES > 0)); then

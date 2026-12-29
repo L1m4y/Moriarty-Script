@@ -16,7 +16,7 @@ sudo bash moriarty.sh --yes --profile balanced
 
 | Phase | File or service |
 | --- | --- |
-| dependencies | `pacman -S --needed dnscrypt-proxy bind` |
+| dependencies | `dnscrypt-proxy bind` by default; `chrony` with `--enable-chrony-nts`; `ufw iptables nftables` with `--enable-firewall` |
 | sysctl | `/etc/sysctl.d/99-moriarty-hardening.conf` |
 | performance (opt-in) | `/etc/sysctl.d/99-moriarty-performance.conf` and `/etc/modules-load.d/99-moriarty-bbr.conf` only with `--performance bbr` or `balanced`; removed with the default `none` |
 | modules | `/etc/modprobe.d/99-moriarty-blacklist.conf` |
@@ -25,7 +25,9 @@ sudo bash moriarty.sh --yes --profile balanced
 | DNS | `/etc/dnscrypt-proxy/dnscrypt-proxy.toml`, `/etc/resolv.conf` |
 | resolved | `/etc/systemd/resolved.conf.d/99-moriarty-dns.conf` |
 | avahi | `disable-publishing=yes` in `/etc/avahi/avahi-daemon.conf` |
-| UFW | `net/ipv4/conf/*/rp_filter` and `log_martians` in `/etc/ufw/sysctl.conf` |
+| UFW sysctl | `net/ipv4/conf/*/rp_filter` and `log_martians` in `/etc/ufw/sysctl.conf` |
+| Chrony NTS (opt-in) | `/etc/chrony.conf`, `chronyd.service`; disables `systemd-timesyncd.service` |
+| UFW firewall (opt-in) | `/etc/default/ufw`, `/etc/ufw/ufw.conf`, `user.rules`, `user6.rules`; `ufw.service` |
 
 Legacy filenames from previous Moriarty releases are removed after being backed up.
 
@@ -99,6 +101,8 @@ not write configuration, start/stop services, install packages or change rules.
 ```bash
 bash moriarty.sh --audit-network
 bash moriarty.sh --audit-security
+bash moriarty.sh --audit-time
+bash moriarty.sh --audit-fingerprint
 ```
 
 - `--audit-network` lists TCP/UDP listening sockets using `ss`, classifies
@@ -120,14 +124,79 @@ bash moriarty.sh --audit-security
   `journalctl` microcode messages: an explicit “Updated early from” line is
   positive evidence; its absence is inconclusive when no newer update was needed.
   A custom kernel/bootloader may need separate configuration.
-- These diagnostics are inventories, not enforcement. They do not set firewall
-  policy, guarantee DNS leak prevention, or provide a complete browser/network
-  fingerprinting assessment.
+- `--audit-time` reports active `chronyd`/`systemd-timesyncd`, Chrony tracking,
+  sources and `authdata`; it counts a successful NTS-KE only when the NTS row
+  has non-zero KeyID, AEAD type and key length. It is read-only and does not
+  enable NTS or change the clock.
+- `--audit-fingerprint` inventories selected TCP/IP sysctls, locale/timezone
+  inputs and browser executables in `PATH`. It does not inspect browser profiles,
+  run a browser fingerprint test, compute a uniqueness score or change values.
+  Browser-visible signals such as canvas, WebGL, fonts and screen dimensions
+  must be evaluated in the browser itself.
+- The diagnostics are inventories, not enforcement. They do not guarantee DNS
+  leak prevention or provide a complete browser/network fingerprint assessment.
 
 For fixture testing, `MORIARTY_ROOT` also redirects the audit's
 `/etc/resolv.conf` and `/proc/cpuinfo` reads. Live commands such as `ss`,
 `nft`, `pacman` and `arch-audit` still inspect the running host; tests must
 mock those commands.
+
+## Optional authenticated time and firewall controls
+
+Both controls are opt-in and are applied only when their explicit flag is
+passed. They participate in the same backup, rollback and standalone restore
+flow as the other managed settings.
+
+### Chrony with NTS
+
+```bash
+sudo bash moriarty.sh --enable-chrony-nts
+sudo bash moriarty.sh --audit-time
+chronyc -N authdata
+chronyc tracking
+timedatectl status
+```
+
+Moriarty validates the candidate with `chronyd -p`, adds an NTS-only source
+selection policy (`authselectmode require`). The subsequent check warns until
+at least one source reports a successful NTS-KE exchange. It disables
+`systemd-timesyncd` while Chrony is enabled. The audit distinguishes NTS
+sources from unauthenticated ones and checks KeyID, AEAD type and key length.
+
+NTS authenticates time synchronization; it does not hide all NTP metadata.
+A badly incorrect RTC can prevent the initial TLS certificate validation
+needed by NTS. Correct the clock once if necessary. Permit outbound TCP 4460
+for NTS-KE and UDP 123 for NTP. Do not run another time daemon alongside
+Chrony.
+
+### UFW host firewall
+
+```bash
+sudo bash moriarty.sh --enable-firewall
+sudo ufw status verbose
+bash moriarty.sh --audit-network
+```
+
+For a new UFW setup Moriarty applies deny incoming, allow outgoing and deny
+routed defaults, enables IPv6, and enables the UFW service. It refuses to
+replace a non-empty nftables/iptables ruleset or a competing firewall manager.
+If an SSH server is detected, it requires the current `SSH_CONNECTION` so it
+can create a source-and-port-scoped exception; preserve that variable through
+`sudo` when applying remotely. An already-active UFW installation is left
+unchanged rather than rewritten; checks report that it is pre-existing and do
+not claim that its user-managed policy matches Moriarty's profile.
+
+**This is an inbound host firewall, not DNS leak protection.** Outbound traffic
+is allowed, including direct UDP/TCP 53, TCP 853 and HTTPS-based DoH. It does
+not provide an egress allow-list, VPN kill switch, Docker policy integration or
+protection from DNS clients that bypass the system resolver. Do not describe
+it as a DNS anti-leak feature.
+
+The firewall component backs up the UFW files it manages and records service
+state so restore can return a previously inactive UFW installation to its
+original state. Packages installed by Moriarty remain installed after restore.
+A live apply/restore test is still required on real hardware; CI mocks system
+tools and cannot prove that a host's actual ruleset is safe.
 
 ## Post-run checks
 

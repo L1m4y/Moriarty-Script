@@ -55,6 +55,30 @@ print_indented_excerpt() {
   '
 }
 
+restore_ufw_firewall_state() {
+  local file="$BACKUP_DIR/systemd-units.tsv"
+  local unit enabled active fragment status
+  [[ -f "$file" ]] || return 0
+  ((DRY_RUN)) && return 0
+  while IFS=$'\t' read -r unit enabled active fragment; do
+    [[ "$unit" == ufw.service ]] || continue
+    if [[ "$active" != active ]] && command -v ufw >/dev/null 2>&1; then
+      status=$(ufw status 2>&1) || {
+        warn "cannot inspect UFW while restoring its saved state: $status"
+        return 1
+      }
+      if grep -Eq '^Status:[[:space:]]+active([[:space:]]|$)' <<<"$status"; then
+        ufw --force disable || {
+          warn 'could not disable UFW rules while restoring the original inactive firewall state'
+          return 1
+        }
+      fi
+    fi
+    return 0
+  done <"$file"
+  return 0
+}
+
 restore_valid_base64_field() {
   local encoded=$1 roundtrip
   [[ "$encoded" =~ ^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$ ]] || return 1

@@ -253,12 +253,21 @@ case "$*" in
   "tracking") printf 'Reference ID : 192.0.2.1\nStratum : 3\n' ;;
   "-N sources") printf '^* time.cloudflare.com 2 6 377 21 -3us[ -4us] +/- 3ms\n' ;;
   "-n authdata")
-    cat <<'AUTH'
+    if [[ ${FAKE_NTS_BAD_ALGO:-0} == 1 ]]; then
+      cat <<'AUTH'
+Name/IP address             Mode KeyID Type KLen Last Atmp NAK Cook CLen
+=========================================================================
+time.cloudflare.com          NTS     1    0    0   -     0   0    0     0
+sth1.nts.netnod.se            NTS     1    0    0   -     0   0    0     0
+AUTH
+    else
+      cat <<'AUTH'
 Name/IP address             Mode KeyID Type KLen Last Atmp NAK Cook CLen
 =========================================================================
 time.cloudflare.com          NTS     1   30  128  3m    0   0    8   100
 sth1.nts.netnod.se            NTS     1   15  256  4m    0   0    8   100
 AUTH
+    fi
     ;;
   *) exit 2 ;;
 esac
@@ -273,6 +282,13 @@ if PATH="$time_bin:$PATH" "$PROG_DIR/moriarty.sh" --audit-time >"$WORK_DIR/time-
 else
   fail 'time audit reports active Chrony and authenticated NTS source state'
   cat "$WORK_DIR/time-audit.out" >&2
+fi
+if FAKE_NTS_BAD_ALGO=1 PATH="$time_bin:$PATH" "$PROG_DIR/moriarty.sh" --audit-time >"$WORK_DIR/time-audit-invalid-auth.out" 2>&1 &&
+  grep -q 'successful NTS key establishments: 0' "$WORK_DIR/time-audit-invalid-auth.out"; then
+  pass 'time audit rejects NTS rows with missing AEAD algorithm or key length'
+else
+  fail 'time audit rejects NTS rows with missing AEAD algorithm or key length'
+  cat "$WORK_DIR/time-audit-invalid-auth.out" >&2
 fi
 
 # Read-only fingerprint audit reports network-stack inputs without changing them.
@@ -316,6 +332,213 @@ if assert_exit 1 "$PROG_DIR/moriarty.sh" --audit-time --audit-fingerprint; then
   pass 'time and fingerprint audits reject multiple audit modes'
 else
   fail 'time and fingerprint audits reject multiple audit modes'
+fi
+
+# Chrony candidate generation preserves local settings and replaces one managed block.
+chrony_bin="$WORK_DIR/chrony-test-bin"
+chrony_source="$WORK_DIR/chrony-source.conf"
+chrony_one="$WORK_DIR/chrony-one.conf"
+chrony_two="$WORK_DIR/chrony-two.conf"
+mkdir -p "$chrony_bin"
+cat >"$chrony_source" <<'CHRONY'
+pool 2.arch.pool.ntp.org iburst
+makestep 1.0 3
+CHRONY
+cat >"$chrony_bin/chronyd" <<'MOCK'
+#!/usr/bin/env bash
+[[ "$1" == -p && "$2" == -f && -f "$3" ]] || exit 2
+grep -q '^authselectmode require$' "$3"
+grep -q '^server time.cloudflare.com iburst nts$' "$3"
+MOCK
+chmod +x "$chrony_bin/chronyd"
+if PATH="$chrony_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  build_chrony_candidate "$2" "$3"
+  build_chrony_candidate "$4" "$2"
+' _ "$PROG_DIR" "$chrony_one" "$chrony_source" "$chrony_two" &&
+  grep -q '^pool 2.arch.pool.ntp.org iburst$' "$chrony_one" &&
+  [[ $(grep -c '^# BEGIN MORIARTY NTS$' "$chrony_two") -eq 1 ]] &&
+  [[ $(grep -c '^# END MORIARTY NTS$' "$chrony_two") -eq 1 ]] &&
+  [[ $(grep -c '^server .* nts$' "$chrony_two") -eq 4 ]]; then
+  pass 'Chrony candidate preserves local directives and replaces exactly one NTS block'
+else
+  fail 'Chrony candidate preserves local directives and replaces exactly one NTS block'
+fi
+
+cat >"$chrony_source" <<'CHRONY'
+pool 2.arch.pool.ntp.org iburst
+# BEGIN MORIARTY NTS
+server broken
+CHRONY
+if assert_exit 1 bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  build_chrony_candidate "$2" "$3"
+' _ "$PROG_DIR" "$chrony_one" "$chrony_source"; then
+  pass 'Chrony candidate rejects malformed managed markers'
+else
+  fail 'Chrony candidate rejects malformed managed markers'
+fi
+
+# UFW defaults candidate only enables IPv6 and rejects duplicate IPV6 keys.
+ufw_source="$WORK_DIR/ufw-defaults.conf"
+ufw_candidate="$WORK_DIR/ufw-defaults-candidate.conf"
+cat >"$ufw_source" <<'UFW'
+# user settings
+IPV6=no
+DEFAULT_INPUT_POLICY="DROP"
+UFW
+if bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  build_ufw_defaults_candidate "$2" "$3"
+' _ "$PROG_DIR" "$ufw_candidate" "$ufw_source" &&
+  grep -q '^IPV6=yes$' "$ufw_candidate" &&
+  grep -q '^DEFAULT_INPUT_POLICY="DROP"$' "$ufw_candidate" &&
+  ! grep -q '^IPV6=no$' "$ufw_candidate"; then
+  pass 'UFW defaults candidate preserves other defaults while enabling IPv6'
+else
+  fail 'UFW defaults candidate preserves other defaults while enabling IPv6'
+fi
+printf 'IPV6=no\nIPV6=yes\n' >"$ufw_source"
+if assert_exit 1 bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  build_ufw_defaults_candidate "$2" "$3"
+' _ "$PROG_DIR" "$ufw_candidate" "$ufw_source"; then
+  pass 'UFW defaults candidate rejects duplicate IPV6 settings'
+else
+  fail 'UFW defaults candidate rejects duplicate IPV6 settings'
+fi
+
+# Firewall preflight accepts an empty baseline but refuses externally-managed rules.
+firewall_bin="$WORK_DIR/firewall-preflight-bin"
+mkdir -p "$firewall_bin"
+cat >"$firewall_bin/nft" <<'MOCK'
+#!/usr/bin/env bash
+[[ "$*" == "list ruleset" ]] || exit 2
+if [[ $FAKE_NFT_RULES == 1 ]]; then
+  printf 'table inet filter { chain input { type filter hook input priority 0; policy drop; } }\n'
+fi
+MOCK
+cat >"$firewall_bin/iptables-save" <<'MOCK'
+#!/usr/bin/env bash
+printf '*filter\n:INPUT ACCEPT [0:0]\n:FORWARD ACCEPT [0:0]\n:OUTPUT ACCEPT [0:0]\nCOMMIT\n'
+if [[ $FAKE_IPTABLES_RULES == 1 ]]; then
+  printf '*filter\n-A INPUT -p tcp --dport 2222 -j ACCEPT\nCOMMIT\n'
+fi
+MOCK
+cat >"$firewall_bin/ip6tables-save" <<'MOCK'
+#!/usr/bin/env bash
+printf '*filter\n:INPUT ACCEPT [0:0]\n:FORWARD ACCEPT [0:0]\n:OUTPUT ACCEPT [0:0]\nCOMMIT\n'
+MOCK
+chmod +x "$firewall_bin/"*
+if PATH="$firewall_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  FIREWALL_ALREADY_ACTIVE=0
+  preflight_firewall_rules
+' _ "$PROG_DIR"; then
+  pass 'firewall preflight accepts an empty IPv4/IPv6 and nftables ruleset'
+else
+  fail 'firewall preflight accepts an empty IPv4/IPv6 and nftables ruleset'
+fi
+if FAKE_NFT_RULES=1 PATH="$firewall_bin:$PATH" assert_exit 1 bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  FIREWALL_ALREADY_ACTIVE=0
+  preflight_firewall_rules
+' _ "$PROG_DIR"; then
+  pass 'firewall preflight rejects a pre-existing nftables ruleset'
+else
+  fail 'firewall preflight rejects a pre-existing nftables ruleset'
+fi
+if FAKE_IPTABLES_RULES=1 PATH="$firewall_bin:$PATH" assert_exit 1 bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  FIREWALL_ALREADY_ACTIVE=0
+  preflight_firewall_rules
+' _ "$PROG_DIR"; then
+  pass 'firewall preflight rejects pre-existing iptables rules'
+else
+  fail 'firewall preflight rejects pre-existing iptables rules'
+fi
+
+# SSH protection refuses to enable UFW remotely without a source-scoped exception.
+ssh_bin="$WORK_DIR/ssh-preflight-bin"
+mkdir -p "$ssh_bin"
+cat >"$ssh_bin/systemctl" <<'MOCK'
+#!/usr/bin/env bash
+case "$*" in
+  "is-active sshd.service") printf 'active\n' ;;
+  "is-enabled sshd.service") printf 'enabled\n' ;;
+  "is-active sshd.socket"|"is-enabled sshd.socket") printf 'inactive\n'; exit 3 ;;
+  *) printf 'inactive\n'; exit 3 ;;
+esac
+MOCK
+cat >"$ssh_bin/ss" <<'MOCK'
+#!/usr/bin/env bash
+exit 0
+MOCK
+chmod +x "$ssh_bin/"*
+if PATH="$ssh_bin:$PATH" assert_exit 1 bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  SSH_CONNECTION=""
+  preflight_firewall_ssh
+' _ "$PROG_DIR"; then
+  pass 'SSH preflight refuses a remote firewall without SSH_CONNECTION'
+else
+  fail 'SSH preflight refuses a remote firewall without SSH_CONNECTION'
+fi
+if PATH="$ssh_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  SSH_CONNECTION="192.0.2.55 53000 192.0.2.10 2222"
+  preflight_firewall_ssh
+  [[ "$SSH_PEER" == 192.0.2.55 && "$SSH_PORT" == 2222 ]]
+' _ "$PROG_DIR"; then
+  pass 'SSH preflight scopes its exception to the current peer and server port'
+else
+  fail 'SSH preflight scopes its exception to the current peer and server port'
+fi
+
+# Restore helper removes UFW rules only when the saved service state was inactive.
+ufw_restore_bin="$WORK_DIR/ufw-restore-bin"
+ufw_restore_dir="$WORK_DIR/ufw-restore-backup"
+mkdir -p "$ufw_restore_bin" "$ufw_restore_dir"
+printf 'ufw.service\tdisabled\tinactive\t\n' >"$ufw_restore_dir/systemd-units.tsv"
+cat >"$ufw_restore_bin/ufw" <<'MOCK'
+#!/usr/bin/env bash
+case "$*" in
+  "status") printf 'Status: active\n' ;;
+  "--force disable") printf 'disable\n' >>"$UFw_RESTORE_LOG" ;;
+  *) exit 2 ;;
+esac
+MOCK
+chmod +x "$ufw_restore_bin/ufw"
+if UFw_RESTORE_LOG="$WORK_DIR/ufw-restore.log" BACKUP_DIR="$ufw_restore_dir" DRY_RUN=0 PATH="$ufw_restore_bin:$PATH" bash -c '
+  source "$1/lib/common.sh"
+  RED= GREEN= YELLOW= RESET= BOLD=
+  WARNINGS=0
+  restore_ufw_firewall_state
+' _ "$PROG_DIR" &&
+  grep -q '^disable$' "$WORK_DIR/ufw-restore.log"; then
+  pass 'restore helper disables UFW rules when the saved firewall was inactive'
+else
+  fail 'restore helper disables UFW rules when the saved firewall was inactive'
+fi
+if UFw_RESTORE_LOG="$WORK_DIR/ufw-dry-run.log" BACKUP_DIR="$ufw_restore_dir" DRY_RUN=1 PATH="$ufw_restore_bin:$PATH" bash -c '
+  source "$1/lib/common.sh"
+  RED= GREEN= YELLOW= RESET= BOLD=
+  WARNINGS=0
+  restore_ufw_firewall_state
+' _ "$PROG_DIR" &&
+  [[ ! -s "$WORK_DIR/ufw-dry-run.log" ]]; then
+  pass 'restore dry-run leaves live UFW rules untouched'
+else
+  fail 'restore dry-run leaves live UFW rules untouched'
 fi
 
 # Contradictory component flags are rejected before any change.
@@ -1196,7 +1419,7 @@ fi
 profile_capture_line=$(grep -n '^ *capture_networkmanager_profiles$' "$PROG_DIR/moriarty.sh" | tail -n1 | cut -d: -f1)
 identity_capture_line=$(grep -n '^ *capture_networkmanager_identity$' "$PROG_DIR/moriarty.sh" | tail -n1 | cut -d: -f1)
 snapshot_validation_line=$(grep -n 'validate_networkmanager_snapshots ||' "$PROG_DIR/moriarty.sh" | cut -d: -f1)
-pacman_line_for_snapshots=$(grep -n 'pacman -S --needed --noconfirm dnscrypt-proxy bind' "$PROG_DIR/moriarty.sh" | cut -d: -f1)
+pacman_line_for_snapshots=$(grep -n 'pacman -S --needed --noconfirm' "$PROG_DIR/moriarty.sh" | cut -d: -f1)
 if [[ -n "$profile_capture_line" && -n "$identity_capture_line" && -n "$snapshot_validation_line" && -n "$pacman_line_for_snapshots" &&
   "$profile_capture_line" -lt "$identity_capture_line" && "$identity_capture_line" -lt "$snapshot_validation_line" &&
   "$snapshot_validation_line" -lt "$pacman_line_for_snapshots" ]]; then
@@ -1246,7 +1469,37 @@ else
   pass 'resolver metadata verification fails closed'
 fi
 
-if grep -Fq 'timeout --kill-after=10s 300s pacman -S --needed --noconfirm dnscrypt-proxy bind' "$PROG_DIR/moriarty.sh"; then
+if grep -Fq 'packages+=(ufw iptables nftables)' "$PROG_DIR/moriarty.sh"; then
+  pass 'firewall preflight installs the nftables inspection utility'
+else
+  fail 'firewall preflight installs the nftables inspection utility'
+fi
+
+if grep -Fq 'firewall: ufw + iptables + nftables' "$PROG_DIR/moriarty.sh"; then
+  pass 'firewall dry-run lists all required packages'
+else
+  fail 'firewall dry-run lists all required packages'
+fi
+
+ufw_check_bin="$WORK_DIR/ufw-check-bin"
+mkdir -p "$ufw_check_bin"
+cat >"$ufw_check_bin/ufw" <<'MOCK'
+#!/usr/bin/env bash
+printf 'Status: active\n'
+MOCK
+chmod +x "$ufw_check_bin/ufw"
+if PATH="$ufw_check_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  detect_existing_ufw
+  [[ "$FIREWALL_ALREADY_ACTIVE" == 1 ]]
+' _ "$PROG_DIR"; then
+  pass 'read-only check recognizes an already-active UFW installation'
+else
+  fail 'read-only check recognizes an already-active UFW installation'
+fi
+
+if grep -Fq 'timeout --kill-after=10s 300s pacman -S --needed --noconfirm "${packages[@]}"' "$PROG_DIR/moriarty.sh"; then
   pass 'pacman dependency installation has a hard 300-second timeout'
 else
   fail 'pacman dependency installation has a hard 300-second timeout'
