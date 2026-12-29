@@ -236,6 +236,88 @@ else
   fail 'network and security audits reject ambiguous combined mode'
 fi
 
+# Read-only time audit validates Chrony/NTS status from chronyc without changing state.
+time_bin="$WORK_DIR/time-audit-bin"
+mkdir -p "$time_bin"
+cat >"$time_bin/systemctl" <<'MOCK'
+#!/usr/bin/env bash
+case "$*" in
+  "is-active chronyd.service") printf 'active\n' ;;
+  "is-active systemd-timesyncd.service") printf 'inactive\n'; exit 3 ;;
+  *) exit 1 ;;
+esac
+MOCK
+cat >"$time_bin/chronyc" <<'MOCK'
+#!/usr/bin/env bash
+case "$*" in
+  "tracking") printf 'Reference ID : 192.0.2.1\nStratum : 3\n' ;;
+  "-N sources") printf '^* time.cloudflare.com 2 6 377 21 -3us[ -4us] +/- 3ms\n' ;;
+  "-n authdata")
+    cat <<'AUTH'
+Name/IP address             Mode KeyID Type KLen Last Atmp NAK Cook CLen
+=========================================================================
+time.cloudflare.com          NTS     1   30  128  3m    0   0    8   100
+sth1.nts.netnod.se            NTS     1   15  256  4m    0   0    8   100
+AUTH
+    ;;
+  *) exit 2 ;;
+esac
+MOCK
+chmod +x "$time_bin/"*
+if PATH="$time_bin:$PATH" "$PROG_DIR/moriarty.sh" --audit-time >"$WORK_DIR/time-audit.out" 2>&1 &&
+  grep -q 'chronyd: active' "$WORK_DIR/time-audit.out" &&
+  grep -q 'systemd-timesyncd: inactive' "$WORK_DIR/time-audit.out" &&
+  grep -q 'authenticated NTS sources: 2' "$WORK_DIR/time-audit.out" &&
+  grep -q 'successful NTS key establishments: 2' "$WORK_DIR/time-audit.out"; then
+  pass 'time audit reports active Chrony and authenticated NTS source state'
+else
+  fail 'time audit reports active Chrony and authenticated NTS source state'
+  cat "$WORK_DIR/time-audit.out" >&2
+fi
+
+# Read-only fingerprint audit reports network-stack inputs without changing them.
+fingerprint_bin="$WORK_DIR/fingerprint-audit-bin"
+mkdir -p "$fingerprint_bin"
+cat >"$fingerprint_bin/sysctl" <<'MOCK'
+#!/usr/bin/env bash
+[[ "$1" == -n ]] || exit 2
+case "$2" in
+  net.ipv4.ip_default_ttl) printf '64\n' ;;
+  net.ipv6.conf.default.hop_limit) printf '64\n' ;;
+  net.ipv4.tcp_timestamps) printf '1\n' ;;
+  net.ipv4.tcp_window_scaling) printf '1\n' ;;
+  net.ipv4.tcp_sack) printf '1\n' ;;
+  net.ipv4.tcp_ecn) printf '2\n' ;;
+  net.ipv4.tcp_fastopen) printf '1\n' ;;
+  net.ipv4.tcp_congestion_control) printf 'cubic\n' ;;
+  net.core.default_qdisc) printf 'fq_codel\n' ;;
+  *) exit 1 ;;
+esac
+MOCK
+cat >"$fingerprint_bin/timedatectl" <<'MOCK'
+#!/usr/bin/env bash
+[[ "$*" == "show -p Timezone --value" ]] || exit 2
+printf 'America/New_York\n'
+MOCK
+chmod +x "$fingerprint_bin/"*
+if LANG=en_US.UTF-8 PATH="$fingerprint_bin:$PATH" "$PROG_DIR/moriarty.sh" --audit-fingerprint >"$WORK_DIR/fingerprint-audit.out" 2>&1 &&
+  grep -q 'net.ipv4.ip_default_ttl=64' "$WORK_DIR/fingerprint-audit.out" &&
+  grep -q 'net.ipv4.tcp_timestamps=1' "$WORK_DIR/fingerprint-audit.out" &&
+  grep -q 'net.core.default_qdisc=fq_codel' "$WORK_DIR/fingerprint-audit.out" &&
+  grep -q 'America/New_York' "$WORK_DIR/fingerprint-audit.out" &&
+  grep -q 'not a complete packet signature or a uniqueness score' "$WORK_DIR/fingerprint-audit.out"; then
+  pass 'fingerprint audit inventories host TCP/IP surfaces without altering them or overclaiming browser results'
+else
+  fail 'fingerprint audit inventories host TCP/IP surfaces without altering them or overclaiming browser results'
+  cat "$WORK_DIR/fingerprint-audit.out" >&2
+fi
+
+if assert_exit 1 "$PROG_DIR/moriarty.sh" --audit-time --audit-fingerprint; then
+  pass 'time and fingerprint audits reject multiple audit modes'
+else
+  fail 'time and fingerprint audits reject multiple audit modes'
+fi
+
 # Contradictory component flags are rejected before any change.
 assert_exit 1 "$PROG_DIR/moriarty.sh" --skip-network --force-profile-dns
 pass 'skip-network rejects force-profile-dns'

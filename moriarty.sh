@@ -13,7 +13,7 @@ PROG=${0##*/}
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=lib/restore-policy.sh
 source "$SCRIPT_DIR/lib/restore-policy.sh"
-VERSION='2.5.0'
+VERSION='2.6.0'
 
 PROFILE='balanced'
 PERFORMANCE='none'
@@ -23,6 +23,8 @@ CHECK_ONLY=0
 CHECK_RESOLVERS=0
 AUDIT_NETWORK=0
 AUDIT_SECURITY=0
+AUDIT_TIME=0
+AUDIT_FINGERPRINT=0
 ASSUME_YES=0
 USE_COLOR=1
 ROLLBACK_ON_ERROR=1
@@ -71,6 +73,10 @@ source "$SCRIPT_DIR/lib/common.sh"
 source "$SCRIPT_DIR/lib/network-audit.sh"
 # shellcheck source=lib/security-audit.sh
 source "$SCRIPT_DIR/lib/security-audit.sh"
+# shellcheck source=lib/time-audit.sh
+source "$SCRIPT_DIR/lib/time-audit.sh"
+# shellcheck source=lib/fingerprint-audit.sh
+source "$SCRIPT_DIR/lib/fingerprint-audit.sh"
 
 section() { printf '\n%s== %s ==%s\n' "$BOLD" "$*" "$RESET"; }
 
@@ -117,6 +123,8 @@ Safety:
   --audit-network           Read-only audit of listening sockets, firewall
                             managers and the system DNS resolver path
   --audit-security          Read-only CPU microcode and Arch advisory audit
+  --audit-time              Read-only time-sync and NTS authentication audit
+  --audit-fingerprint       Read-only host TCP/IP fingerprint-surface audit
   -y, --yes                 Do not ask for confirmation
       --no-color            Disable colored output
   -h, --help                Show this help and exit
@@ -1808,6 +1816,8 @@ main() {
       --check-resolvers) CHECK_RESOLVERS=1 ;;
       --audit-network) AUDIT_NETWORK=1 ;;
       --audit-security) AUDIT_SECURITY=1 ;;
+      --audit-time) AUDIT_TIME=1 ;;
+      --audit-fingerprint) AUDIT_FINGERPRINT=1 ;;
       -y | --yes) ASSUME_YES=1 ;;
       --profile)
         (($# >= 2)) || die '--profile requires an argument'
@@ -1869,23 +1879,32 @@ main() {
     RESET=''
   fi
 
-  if ((AUDIT_NETWORK && AUDIT_SECURITY)); then
-    die 'choose either --audit-network or --audit-security per invocation'
+  audit_count=$((AUDIT_NETWORK + AUDIT_SECURITY + AUDIT_TIME + AUDIT_FINGERPRINT))
+  if ((audit_count > 1)); then
+    die 'choose only one audit mode per invocation'
   fi
-  if (((AUDIT_NETWORK || AUDIT_SECURITY) && (CHECK_ONLY || DRY_RUN || CHECK_RESOLVERS))); then
+  if (((audit_count > 0) && (CHECK_ONLY || DRY_RUN || CHECK_RESOLVERS))); then
     die 'audit modes cannot be combined with --check, --dry-run or --check-resolvers'
   fi
-  if ((AUDIT_NETWORK || AUDIT_SECURITY)); then
+  if ((audit_count > 0)); then
     if [[ -n ${MORIARTY_ROOT:-} ]]; then
       [[ -d "$MORIARTY_ROOT" ]] || die "MORIARTY_ROOT is not a directory: $MORIARTY_ROOT"
       ROOT_PREFIX=$(realpath -e -- "$MORIARTY_ROOT") || die 'cannot resolve MORIARTY_ROOT'
       [[ "$ROOT_PREFIX" == '/' ]] && ROOT_PREFIX=''
     fi
-    if ((AUDIT_NETWORK)); then
-      audit_network_exposure
-    else
-      audit_security_posture
-    fi
+    case "$audit_count" in
+      1)
+        if ((AUDIT_NETWORK)); then
+          audit_network_exposure
+        elif ((AUDIT_SECURITY)); then
+          audit_security_posture
+        elif ((AUDIT_TIME)); then
+          audit_time_security
+        else
+          audit_fingerprint_surface
+        fi
+        ;;
+    esac
     exit 0
   fi
 

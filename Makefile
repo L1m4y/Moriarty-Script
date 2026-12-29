@@ -6,7 +6,7 @@ lint:
 	bash -n moriarty.sh
 	bash -n moriarty-restore.sh
 	bash -n tests/run.sh
-	bash -n lib/restore-policy.sh lib/common.sh lib/network-audit.sh lib/security-audit.sh
+	bash -n lib/restore-policy.sh lib/common.sh lib/network-audit.sh lib/security-audit.sh lib/time-audit.sh lib/fingerprint-audit.sh
 	shellcheck -x moriarty.sh moriarty-restore.sh lib/restore-policy.sh lib/common.sh lib/network-audit.sh lib/security-audit.sh tests/run.sh
 	shfmt -d -i 2 -ci moriarty.sh moriarty-restore.sh lib/restore-policy.sh lib/common.sh lib/network-audit.sh lib/security-audit.sh tests/run.sh
 
