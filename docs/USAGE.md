@@ -47,7 +47,7 @@ sudo bash moriarty.sh --check
   NSS resolution, and foreign upstreams reported by `resolvectl`;
 - module policy rules, distinguishing missing modules from missing rules;
 - Avahi `[publish] disable-publishing` and service state;
-- UFW's sysctl file only (it never claims that UFW or its rules are active).
+- UFW sysctl alignment; when `--enable-firewall` is explicitly selected, the apply path also configures and verifies the documented inbound UFW profile.
 
 Exit code is `0` only when there are no errors. Mismatches, missing managed
 files, inactive DNS and unblocked modules are errors. Skipped components,
