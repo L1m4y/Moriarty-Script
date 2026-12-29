@@ -8,7 +8,7 @@
 
 **One-shot PRIVACY hardening for Arch Linux.**
 
-A single-command configuration profile: per-boot hardware identity, encrypted DNS and a tightened kernel.
+A single-command configuration profile for per-boot network identity, encrypted DNS and kernel hardening, with optional authenticated time synchronization and an inbound firewall.
 
 [![OS](https://img.shields.io/badge/OS-Arch_Linux-D42F3F?logo=archlinux&logoColor=E7E7DB)](https://archlinux.org)
 [![Shell](https://img.shields.io/badge/Shell-Bash-FF9700?logo=gnubash&logoColor=FFFFFF)](https://www.gnu.org/software/bash/)
@@ -18,7 +18,7 @@ A single-command configuration profile: per-boot hardware identity, encrypted DN
 
 ## What it does
 
-`moriarty.sh` runs 7 sequential phases:
+`moriarty.sh` runs 9 sequential phases (the Chrony and firewall phases are opt-in):
 
 | # | Phase | Description |
 |:-:|-------|-------------|
@@ -27,8 +27,10 @@ A single-command configuration profile: per-boot hardware identity, encrypted DN
 | 3 | **Module blacklist** | Disables 27 obscure protocols and filesystems (`dccp`, `sctp`, `x25`, `atm`, `hfs`, `cramfs`, `squashfs`...) through `install ... /bin/false`. Built-in modules and manual `insmod` are not covered; `squashfs` is included, so Live ISO / install media will not mount unless the module is available |
 | 4 | **Identity per boot** | NetworkManager derives MAC, DHCP client-id, DHCPv6 DUID and IPv6 interface-ID from one per-boot `stable-id`: identity is stable while a boot lasts and rotates after every reboot. No hostname is sent over DHCP and IPv6 privacy extensions are enabled |
 | 5 | **Encrypted DNS** | `dnscrypt-proxy` on `127.0.0.1:53`, DNSSEC- and no-log-required, DNS-filtering disabled. NM's own DNS is switched off so queries cannot leak through it |
-| 6 | **resolved / avahi / ufw** | `systemd-resolved` is set to use dnscrypt for NSS/managed programs, but `/etc/resolv.conf` points directly at the proxy; LLMNR and mDNS off; Avahi publishing silenced; UFW sysctl alignment is separate from the optional `--enable-firewall` inbound profile (disabled by default) |
-| 7 | **Verification** | Kernel values, dnscrypt state, a real lookup through `/etc/resolv.conf`, and detection of any upstream DNS server still configured in `systemd-resolved` |
+| 6 | **resolved / Avahi / UFW sysctl** | `systemd-resolved` is configured to use dnscrypt for NSS/managed programs, while `/etc/resolv.conf` points directly at the proxy; LLMNR and `systemd-resolved` mDNS are disabled; Avahi publishing is silenced; UFW sysctl alignment is separate from the optional firewall profile |
+| 7 | **Chrony NTS (optional)** | With `--enable-chrony-nts`, configures Chrony to require authenticated NTS sources and disables `systemd-timesyncd` while Chrony owns time synchronization |
+| 8 | **UFW firewall (optional)** | With `--enable-firewall`, applies a basic inbound profile (deny incoming, allow outgoing, deny routed), enables IPv6 and protects detected SSH sessions; existing active UFW policy is left unchanged |
+| 9 | **Verification** | Verifies the selected sysctl, DNS, NTS and firewall configuration; optional controls are checked only when enabled |
 
 <details>
 <summary><b>Representative sysctl parameters</b></summary>
@@ -107,6 +109,11 @@ IPv6 enabled. Existing active UFW policy is left untouched. The firewall is
 **not** a DNS kill switch: outbound DNS and browser DoH remain possible, so this
 option does not prevent DNS bypass or leaks. Neither option promises anonymity.
 
+When enabling the firewall over SSH, run the command in a way that preserves the
+current `SSH_CONNECTION` environment variable through `sudo`; Moriarty uses the
+peer address and port to scope its SSH allowance. Do not enable a new firewall
+remotely unless you have verified the resulting access path.
+
 `MORIARTY_ROOT` is a test-only filesystem prefix. It confines backup discovery
 and file targets, but does not virtualize the host kernel, NetworkManager or
 systemd. Tests using it must mock `sysctl`, `nmcli` and `systemctl`.
@@ -137,6 +144,10 @@ systemd. Tests using it must mock `sysctl`, `nmcli` and `systemctl`.
 | `--check-resolvers` | Only re-verify pinned resolver metadata (for timers); exits non-zero on failure |
 | `--audit-network` | Read-only report of listening sockets, firewall-manager state, nftables/iptables policies and resolver routing |
 | `--audit-security` | Read-only report of CPU microcode package/revision and `arch-audit` findings (30-second timeout) |
+| `--audit-time` | Read-only report of active time daemons, Chrony sources/tracking and NTS authentication metadata |
+| `--audit-fingerprint` | Read-only inventory of selected TCP/IP sysctls, locale/timezone inputs and browser executables; no spoofing or uniqueness score |
+| `--enable-chrony-nts` | Opt in to Chrony with authenticated NTS sources; requires working NTS-KE/NTP connectivity and a sufficiently accurate initial clock |
+| `--enable-firewall` | Opt in to the UFW inbound firewall profile; preflights existing firewall managers/rulesets and detected SSH access |
 | `-y`, `--yes` | Do not ask for confirmation |
 | `--no-color` | Disable colored output |
 | `-h`, `--help` | Show help and exit |
