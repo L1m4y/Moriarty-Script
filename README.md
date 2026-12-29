@@ -22,12 +22,12 @@ A single-command configuration profile: per-boot hardware identity, encrypted DN
 
 | # | Phase | Description |
 |:-:|-------|-------------|
-| 1 | **Dependencies** | Installs `dnscrypt-proxy` and `bind` (for `dig`) via pacman |
+| 1 | **Dependencies** | Installs `dnscrypt-proxy` and `bind` (for `dig`) by default; `chrony` and `ufw`/`iptables`/`nftables` are installed only when their explicit opt-in flags are selected |
 | 2 | **Sysctl hardening** | 39 kernel/network tunables in `balanced` (44 in `strict`): hides kernel pointers and dmesg, ASLR, BPF and io_uring limits, redirect/source-route/martian controls, `rp_filter=2`, `protected_*`, `arp_ignore`/`arp_announce`, core dumps and IPv6 privacy. `arp_filter`, `tcp_synack_retries` and (in `balanced`) `kernel.sysrq=0` are not set. Performance tuning is opt-in via `--performance` and lives in a separate file |
 | 3 | **Module blacklist** | Disables 27 obscure protocols and filesystems (`dccp`, `sctp`, `x25`, `atm`, `hfs`, `cramfs`, `squashfs`...) through `install ... /bin/false`. Built-in modules and manual `insmod` are not covered; `squashfs` is included, so Live ISO / install media will not mount unless the module is available |
 | 4 | **Identity per boot** | NetworkManager derives MAC, DHCP client-id, DHCPv6 DUID and IPv6 interface-ID from one per-boot `stable-id`: identity is stable while a boot lasts and rotates after every reboot. No hostname is sent over DHCP and IPv6 privacy extensions are enabled |
 | 5 | **Encrypted DNS** | `dnscrypt-proxy` on `127.0.0.1:53`, DNSSEC- and no-log-required, DNS-filtering disabled. NM's own DNS is switched off so queries cannot leak through it |
-| 6 | **resolved / avahi / ufw** | `systemd-resolved` is set to use dnscrypt for NSS/managed programs, but `/etc/resolv.conf` points directly at the proxy; LLMNR and mDNS off; Avahi publishing silenced; UFW is not enrolled by this script, its `sysctl` file is aligned because it otherwise overrides `/etc/sysctl.d` |
+| 6 | **resolved / avahi / ufw** | `systemd-resolved` is set to use dnscrypt for NSS/managed programs, but `/etc/resolv.conf` points directly at the proxy; LLMNR and mDNS off; Avahi publishing silenced; UFW sysctl alignment is separate from the optional `--enable-firewall` inbound profile (disabled by default) |
 | 7 | **Verification** | Kernel values, dnscrypt state, a real lookup through `/etc/resolv.conf`, and detection of any upstream DNS server still configured in `systemd-resolved` |
 
 <details>
