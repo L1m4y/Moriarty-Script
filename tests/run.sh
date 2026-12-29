@@ -55,6 +55,57 @@ run_root() {
 
 log() { printf '%s\n' "$*"; }
 
+# Every sysctl emitted by an apply profile must be accepted by restore policy.
+if bash -c '
+  source "$1/moriarty.sh"
+  source "$1/lib/restore-policy.sh"
+  candidate=$(mktemp); performance=$(mktemp)
+  trap "rm -f -- \"$candidate\" \"$performance\"" EXIT
+  for PROFILE in balanced strict; do
+    build_sysctl_candidate "$candidate"
+    while IFS= read -r line; do
+      [[ "$line" =~ ^[[:space:]]*([a-zA-Z0-9_.]+)[[:space:]]*= ]] || continue
+      restore_sysctl_key_allowed "${BASH_REMATCH[1]}" || exit 1
+    done <"$candidate"
+  done
+  for PERFORMANCE in balanced bbr; do
+    build_performance_candidate "$performance"
+    while IFS= read -r line; do
+      [[ "$line" =~ ^[[:space:]]*([a-zA-Z0-9_.]+)[[:space:]]*= ]] || continue
+      restore_sysctl_key_allowed "${BASH_REMATCH[1]}" || exit 1
+    done <"$performance"
+  done
+' _ "$PROG_DIR"; then
+  pass 'restore policy covers every generated hardening and performance sysctl'
+else
+  fail 'restore policy covers every generated hardening and performance sysctl'
+fi
+
+# Malformed or shifted ss rows must remain visible, never be misclassified.
+socket_bin="$WORK_DIR/socket-parser-bin"
+mkdir -p "$socket_bin"
+cat >"$socket_bin/ss" <<'MOCK'
+#!/usr/bin/env bash
+cat <<'SOCKETS'
+tcp LISTEN 0 128 127.0.0.1:22 0.0.0.0:*
+udp UNCONN 0 0 [::]:5353 [::]:*
+tcp LISTEN 0 128 0.0.0.0:80 0.0.0.0:* users:(("nginx",pid=42,fd=3))
+tcp 0 128 192.0.2.4:443 0.0.0.0:*
+tcp LISTEN 0 128
+SOCKETS
+MOCK
+chmod +x "$socket_bin/ss"
+if PATH="$socket_bin:$PATH" bash -c 'source "$1/lib/network-audit.sh"; IFS=$(printf "\\n\\t"); network_audit_sockets' _ "$PROG_DIR" >"$WORK_DIR/socket-parser.out" 2>&1 &&
+  grep -q '\[LOOPBACK\].*127.0.0.1:22' "$WORK_DIR/socket-parser.out" &&
+  grep -q '\[WILDCARD\].*\[::\]:5353' "$WORK_DIR/socket-parser.out" &&
+  grep -q '\[WILDCARD\].*0.0.0.0:80.*nginx' "$WORK_DIR/socket-parser.out" &&
+  [[ $(grep -c '\[unparsed\]' "$WORK_DIR/socket-parser.out") -eq 2 ]]; then
+  pass 'socket audit parses valid TCP/UDP rows and preserves malformed rows as unparsed'
+else
+  fail 'socket audit parses valid TCP/UDP rows and preserves malformed rows as unparsed'
+  cat "$WORK_DIR/socket-parser.out" >&2
+fi
+
 # Both scripts source one restore-policy file; exercise each shared allowlist.
 if bash -c '
   source "$1/lib/restore-policy.sh"

@@ -26,7 +26,8 @@ network_audit_scope() {
 }
 
 network_audit_sockets() {
-  local output line protocol state recvq sendq local_endpoint peer process scope
+  local output line protocol state local_endpoint process scope
+  local -a fields=()
   printf '\nListening TCP/UDP sockets (ss -H -lntup):\n'
   if ! command -v ss >/dev/null 2>&1; then
     printf '  [unavailable] iproute2 ss command is not installed\n'
@@ -43,29 +44,38 @@ network_audit_sockets() {
 
   while IFS= read -r line; do
     [[ -n "$line" ]] || continue
-    IFS=' ' read -r protocol state recvq sendq local_endpoint peer process <<<"$line"
-    if [[ -z "$local_endpoint" ]]; then
+    fields=()
+    # Moriarty sets IFS to newline/tab globally; ss rows are space-delimited.
+    IFS=$' \t' read -r -a fields <<<"$line"
+
+    # ss -H -lntup emits: Netid State Recv-Q Send-Q Local Peer [Process].
+    # Reject shifted/partial rows instead of classifying a queue or peer as
+    # the local endpoint. Keep the original row visible for manual inspection.
+    if (("${#fields[@]}" < 6)) ||
+      [[ ! "${fields[0]}" =~ ^(tcp|udp)$ ]] ||
+      [[ ! "${fields[1]}" =~ ^(LISTEN|UNCONN|ESTAB|CLOSE|SYN-SENT|SYN-RECV|FIN-WAIT-1|FIN-WAIT-2|TIME-WAIT|CLOSE-WAIT|LAST-ACK|CLOSING|BOUND)$ ]] ||
+      [[ ! "${fields[2]}" =~ ^[0-9]+$ ]] ||
+      [[ ! "${fields[3]}" =~ ^[0-9]+$ ]] ||
+      [[ -z "${fields[4]}" || -z "${fields[5]}" ]]; then
       printf '  [unparsed] %s\n' "$line"
       continue
     fi
+
+    protocol=${fields[0]}
+    state=${fields[1]}
+    local_endpoint=${fields[4]}
+    process=${fields[*]:6}
     scope=$(network_audit_scope "$local_endpoint")
     case "$scope" in
-      wildcard)
-        printf '  [WILDCARD] %s %s %s' "$protocol" "$state" "$local_endpoint"
-        ;;
-      loopback)
-        printf '  [LOOPBACK] %s %s %s' "$protocol" "$state" "$local_endpoint"
-        ;;
-      *)
-        printf '  [BOUND] %s %s %s' "$protocol" "$state" "$local_endpoint"
-        ;;
+      wildcard) printf '  [WILDCARD] %s %s %s' "$protocol" "$state" "$local_endpoint" ;;
+      loopback) printf '  [LOOPBACK] %s %s %s' "$protocol" "$state" "$local_endpoint" ;;
+      *) printf '  [BOUND] %s %s %s' "$protocol" "$state" "$local_endpoint" ;;
     esac
     [[ -n "$process" ]] && printf ' %s' "$process"
     printf '\n'
   done <<<"$output"
   printf '  Note: a wildcard or non-loopback bind is not proof of Internet reachability; routing, NAT, upstream and firewall policy also matter.\n'
 }
-
 network_audit_firewalls() {
   local output policy rules chains policy_family
   printf '\nFirewall managers and rulesets (inspection only):\n'
