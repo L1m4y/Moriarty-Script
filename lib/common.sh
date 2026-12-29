@@ -55,28 +55,47 @@ print_indented_excerpt() {
   '
 }
 
-restore_ufw_firewall_state() {
-  local file="$BACKUP_DIR/systemd-units.tsv"
-  local unit enabled active fragment status
-  [[ -f "$file" ]] || return 0
-  ((DRY_RUN)) && return 0
-  while IFS=$'\t' read -r unit enabled active fragment; do
-    [[ "$unit" == ufw.service ]] || continue
-    if [[ "$active" != active ]] && command -v ufw >/dev/null 2>&1; then
-      status=$(ufw status 2>&1) || {
-        warn "cannot inspect UFW while restoring its saved state: $status"
-        return 1
-      }
-      if grep -Eq '^Status:[[:space:]]+active([[:space:]]|$)' <<<"$status"; then
-        ufw --force disable || {
-          warn 'could not disable UFW rules while restoring the original inactive firewall state'
-          return 1
-        }
-      fi
-    fi
+ufw_saved_state() {
+  local file="$BACKUP_DIR/ufw-state.tsv" state
+  if [[ ! -f "$file" ]]; then
+    printf 'unknown\n'
     return 0
-  done <"$file"
-  return 0
+  fi
+  IFS= read -r state <"$file" || return 1
+  case "$state" in
+    active | inactive) printf '%s\n' "$state" ;;
+    *) return 1 ;;
+  esac
+}
+
+skip_ufw_service_restore() {
+  [[ "$1" == ufw.service ]] || return 1
+  local saved_state
+  saved_state=$(ufw_saved_state) || saved_state=unknown
+  [[ "$saved_state" != inactive ]]
+}
+
+restore_ufw_firewall_state() {
+  local saved_state status
+  ((DRY_RUN)) && return 0
+  saved_state=$(ufw_saved_state) || {
+    warn 'invalid UFW state snapshot; leaving the live firewall untouched'
+    return 1
+  }
+  # Only disable rules when Moriarty recorded that UFW was inactive before apply.
+  # Missing snapshots are legacy backups and must not be used to infer firewall state.
+  [[ "$saved_state" == inactive ]] || return 0
+  command -v ufw >/dev/null 2>&1 || return 0
+  status=$(ufw status 2>&1) || {
+    warn "cannot inspect UFW while restoring its saved state: $status"
+    return 1
+  }
+  if grep -Eq '^Status:[[:space:]]+active([[:space:]]|$)' <<<"$status"; then
+    ufw --force disable || {
+      warn 'could not disable UFW rules while restoring the original inactive firewall state'
+      return 1
+    }
+  fi
 }
 
 restore_valid_base64_field() {
@@ -289,6 +308,7 @@ restore_systemd_states() {
   }
   while IFS=$'\t' read -r unit enabled active fragment_b64 || [[ -n "${unit:-}${enabled:-}${active:-}${fragment_b64:-}" ]]; do
     [[ -n "$unit" ]] || continue
+    skip_ufw_service_restore "$unit" && continue
     if ! restore_systemd_unit_allowed "$unit"; then
       warn "unexpected systemd unit in backup: $unit"
       status=1
@@ -415,6 +435,7 @@ restore_systemd_states() {
 
   while IFS=$'\t' read -r unit enabled active fragment_b64 || [[ -n "${unit:-}${enabled:-}${active:-}${fragment_b64:-}" ]]; do
     [[ -n "$unit" ]] || continue
+    skip_ufw_service_restore "$unit" && continue
     restore_systemd_unit_allowed "$unit" || continue
     [[ "$enabled" == not-found || "$active" == not-found ]] && continue
     case "$active" in
