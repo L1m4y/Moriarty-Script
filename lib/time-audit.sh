@@ -42,7 +42,9 @@ audit_time_security() {
       counts=$(awk '
         NR > 2 && $2 == "NTS" {
           nts++
-          if ($3 ~ /^[0-9]+$/ && $3 > 0) established++
+          if ($3 ~ /^[0-9]+$/ && $3 > 0 &&
+              $4 ~ /^[0-9]+$/ && $4 > 0 &&
+              $5 ~ /^[0-9]+$/ && $5 > 0) established++
         }
         NR > 2 && $2 == "-" { unauth++ }
         END { printf "%d %d %d\n", nts, established, unauth }
