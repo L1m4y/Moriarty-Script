@@ -1922,9 +1922,6 @@ main() {
   if (((audit_count > 0) && (CHECK_ONLY || DRY_RUN || CHECK_RESOLVERS))); then
     die 'audit modes cannot be combined with --check, --dry-run or --check-resolvers'
   fi
-  if ((audit_count > 0 && (ENABLE_CHRONY_NTS || ENABLE_FIREWALL))); then
-    die 'audit modes cannot be combined with --enable-chrony-nts or --enable-firewall'
-  fi
   if ((audit_count > 0)); then
     if [[ -n ${MORIARTY_ROOT:-} ]]; then
       [[ -d "$MORIARTY_ROOT" ]] || die "MORIARTY_ROOT is not a directory: $MORIARTY_ROOT"
