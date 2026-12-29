@@ -509,6 +509,7 @@ ufw_restore_bin="$WORK_DIR/ufw-restore-bin"
 ufw_restore_dir="$WORK_DIR/ufw-restore-backup"
 mkdir -p "$ufw_restore_bin" "$ufw_restore_dir"
 printf 'ufw.service\tdisabled\tinactive\t\n' >"$ufw_restore_dir/systemd-units.tsv"
+printf 'inactive\n' >"$ufw_restore_dir/ufw-state.tsv"
 cat >"$ufw_restore_bin/ufw" <<'MOCK'
 #!/usr/bin/env bash
 case "$*" in
@@ -539,6 +540,50 @@ if UFw_RESTORE_LOG="$WORK_DIR/ufw-dry-run.log" BACKUP_DIR="$ufw_restore_dir" DRY
   pass 'restore dry-run leaves live UFW rules untouched'
 else
   fail 'restore dry-run leaves live UFW rules untouched'
+fi
+
+# A manually enabled firewall can predate Moriarty even when ufw.service is inactive.
+printf 'active\n' >"$ufw_restore_dir/ufw-state.tsv"
+cat >"$ufw_restore_bin/systemctl" <<'MOCK'
+#!/usr/bin/env bash
+case "$*" in
+  "is-enabled ufw.service") printf 'disabled\n' ;;
+  *) printf '%s\n' "$*" >>"$UFw_RESTORE_SYSTEMD_LOG" ;;
+esac
+MOCK
+chmod +x "$ufw_restore_bin/systemctl"
+if UFw_RESTORE_LOG="$WORK_DIR/ufw-preexisting.log" \
+  UFw_RESTORE_SYSTEMD_LOG="$WORK_DIR/ufw-preexisting-systemd.log" \
+  BACKUP_DIR="$ufw_restore_dir" DRY_RUN=0 PATH="$ufw_restore_bin:$PATH" bash -c '
+    source "$1/lib/common.sh"
+    RED= GREEN= YELLOW= RESET= BOLD=
+    WARNINGS=0
+    restore_ufw_firewall_state
+    restore_systemd_states
+  ' _ "$PROG_DIR" &&
+  [[ ! -s "$WORK_DIR/ufw-preexisting.log" ]] &&
+  [[ ! -s "$WORK_DIR/ufw-preexisting-systemd.log" ]]; then
+  pass 'restore preserves manually active UFW even when ufw.service was inactive'
+else
+  fail 'restore preserves manually active UFW even when ufw.service was inactive'
+fi
+
+# Legacy backups without an explicit UFW snapshot must never disable an unknown firewall.
+rm -f "$ufw_restore_dir/ufw-state.tsv" "$WORK_DIR/ufw-legacy.log" "$WORK_DIR/ufw-legacy-systemd.log"
+if UFw_RESTORE_LOG="$WORK_DIR/ufw-legacy.log" \
+  UFw_RESTORE_SYSTEMD_LOG="$WORK_DIR/ufw-legacy-systemd.log" \
+  BACKUP_DIR="$ufw_restore_dir" DRY_RUN=0 PATH="$ufw_restore_bin:$PATH" bash -c '
+    source "$1/lib/common.sh"
+    RED= GREEN= YELLOW= RESET= BOLD=
+    WARNINGS=0
+    restore_ufw_firewall_state
+    restore_systemd_states
+  ' _ "$PROG_DIR" &&
+  [[ ! -s "$WORK_DIR/ufw-legacy.log" ]] &&
+  [[ ! -s "$WORK_DIR/ufw-legacy-systemd.log" ]]; then
+  pass 'legacy backups preserve UFW when the original firewall state is unknown'
+else
+  fail 'legacy backups preserve UFW when the original firewall state is unknown'
 fi
 
 # Contradictory component flags are rejected before any change.
