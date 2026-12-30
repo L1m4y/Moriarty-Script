@@ -490,6 +490,12 @@ expected_matches() {
   [[ "$(normalize_ws "$actual")" == "$(normalize_ws "$expected")" ]]
 }
 
+sysctl_unreadable() {
+  local key=$1 path
+  path="/proc/sys/${key//./\/}"
+  [[ -e "$path" && ! -r "$path" ]]
+}
+
 is_mandatory_sysctl() {
   case "$1" in
     kernel.kptr_restrict | kernel.dmesg_restrict | kernel.printk | kernel.sysrq | \
@@ -672,6 +678,10 @@ load_and_verify_sysctl() {
       [[ -n "$key" && "$key" != \#* ]] || continue
       expected=$(printf '%s' "$expected" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')
       actual=$(sysctl -n "$key" 2>/dev/null || true)
+      if [[ -z "$actual" ]] && sysctl_unreadable "$key"; then
+        record_status 'warning' "$key exists but cannot be read without root; re-run with sudo to verify"
+        continue
+      fi
       if [[ -z "$actual" ]]; then
         record_status 'unsupported' "$key is not present after loading the profile"
         SYSCTL_UNSUPPORTED=$((SYSCTL_UNSUPPORTED + 1))
@@ -714,6 +724,10 @@ check_sysctl_candidate() {
     key=$(printf '%s' "$key" | tr -d '[:space:]')
     expected=$(printf '%s' "$expected" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')
     if ! actual=$(sysctl -n "$key" 2>/dev/null); then
+      if sysctl_unreadable "$key"; then
+        record_status 'warning' "$key exists but cannot be read without root; re-run --check with sudo for a complete result"
+        continue
+      fi
       record_status 'unsupported' "$key is not present in this kernel"
       SYSCTL_UNSUPPORTED=$((SYSCTL_UNSUPPORTED + 1))
       if is_mandatory_sysctl "$key"; then

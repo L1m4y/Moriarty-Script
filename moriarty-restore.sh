@@ -378,11 +378,19 @@ main() {
             die "cannot install restored $path"
           sync -- "$parent" 2>/dev/null || true
         fi
-        log "  restored $path"
+        if ((DRY_RUN)); then
+          log "  would restore $path"
+        else
+          log "  restored $path"
+        fi
         ;;
       created)
         run rm -f -- "$target"
-        log "  removed  $path"
+        if ((DRY_RUN)); then
+          log "  would remove  $path"
+        else
+          log "  removed  $path"
+        fi
         ;;
     esac
   done < <(tac -- "$entries_file")
