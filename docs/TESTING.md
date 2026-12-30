@@ -3,8 +3,9 @@
 ## Automated checks (CI)
 
 ```bash
-make check       # syntax + shellcheck + shfmt
+make lint        # syntax + shellcheck + shfmt
 make test        # tests/run.sh
+make check       # lint + test
 ```
 
 `tests/run.sh` validates CLI behavior and `--check` against a fixture tree
@@ -29,10 +30,12 @@ verification fails closed, and `--dry-run` reports component skips. It uses a
 private temporary directory and has no dependency beyond bash, coreutils,
 `awk`, and `util-linux`.
 
-CI runs two jobs: Bash syntax, ShellCheck and shfmt on Ubuntu, and
-`tests/run.sh` as root inside an `archlinux:latest` container. The audit tests
-use command mocks; they do not exercise a live firewall, external DNS path,
-bootloader or Arch Security Team availability.
+`ci.yml` runs two jobs: Bash syntax, ShellCheck and shfmt on Ubuntu, and
+`tests/run.sh` as root inside an `archlinux:latest` container. `shellcheck.yml`
+runs `shellcheck -S warning`, Bash syntax checks and a dry run on pushes to
+`main` and pull requests. The audit tests use command mocks; they do not
+exercise a live firewall, external DNS path, bootloader or Arch Security Team
+availability.
 
 ### What CI does not cover
 

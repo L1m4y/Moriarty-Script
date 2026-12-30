@@ -3,8 +3,9 @@
 ## Scope
 
 Moriarty modifies kernel parameters, module policy, NetworkManager identity
-defaults, profile DNS, and resolver routing. It stores backups and reports under
-`/root` with restrictive permissions.
+defaults, profile DNS, and resolver routing. With explicit opt-in flags it also
+configures Chrony NTS and a UFW inbound firewall. It stores backups and reports
+under `/root` with restrictive permissions.
 
 ## Threat model
 
@@ -12,7 +13,10 @@ defaults, profile DNS, and resolver routing. It stores backups and reports under
   observers.
 - Does not provide anonymity: destinations, SNI, cookies, accounts, and
   connection metadata may still identify a user.
-- Does not install or configure a firewall despite aligning UFW's sysctl file.
+- Does not install or configure a firewall by default; it only aligns UFW's
+  sysctl file. The explicit `--enable-firewall` option installs UFW and applies
+  a basic inbound profile (deny incoming, allow outgoing, deny routed). It is
+  not an egress filter, DNS anti-leak control or VPN kill switch.
 - Does not cover already loaded kernel modules, built-in modules, or privileged
   `insmod`.
 

@@ -6,7 +6,10 @@
 sudo bash moriarty.sh
 ```
 
-The script requires `EUID == 0`. Non-interactive use:
+Applying changes requires `EUID == 0`. Read-only modes (`--dry-run`, `--check`,
+`--check-resolvers` and the `--audit-*` diagnostics) run as a regular user,
+although live commands they invoke may be limited by permissions. Non-interactive
+use:
 
 ```bash
 sudo bash moriarty.sh --yes --profile balanced
@@ -239,6 +242,8 @@ Use component flags when required by the deployment:
   `90-dns-none.conf` drop-in, and does not touch per-profile DNS or
   `/etc/resolv.conf`. If a previous run installed these files, they stay in
   place and the script warns about it.
+- `--skip-avahi`: leaves Avahi publishing untouched.
+- `--skip-ufw`: leaves the UFW sysctl file untouched.
 
 Contradictory combinations (`--skip-network` with `--force-profile-dns` or
 `--force-profile-identity`, `--skip-identity` with `--force-profile-identity`,
@@ -260,8 +265,6 @@ backed up and restorable).
 
 BBR and `fq` are not universally better than `fq_codel`, `cake` or a user-managed
 queue discipline. Test on your network before enabling them.
-- `--skip-avahi`: leaves Avahi publishing untouched.
-- `--skip-ufw`: leaves the UFW sysctl file untouched.
 
 ## Restore
 
