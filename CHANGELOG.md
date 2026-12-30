@@ -13,6 +13,9 @@
   from the kernel, instead of reporting both as unsupported.
 - Confirmation prompts trim whitespace around the typed answer and treat
   EOF as declining, instead of aborting on answers such as `y `.
+- Chrony/UFW preflight builders and their verification reads now honor
+  `MORIARTY_ROOT` through `hostpath`, so they can be tested against an
+  isolated root without real root privileges.
 
 ### Documentation
 - Record sanitized real-system evidence (lint, full test suite, apply plus
