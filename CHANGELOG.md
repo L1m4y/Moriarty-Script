@@ -19,6 +19,17 @@
 - Verify NTS key establishment using non-zero KeyID, AEAD type and key length;
   a partial authentication row is no longer reported as a successful exchange.
 - Remove duplicated source paths from Makefile lint/format targets.
+- Isolate the UFW preflight test from a host-installed `ufw`, so local test runs
+  do not depend on host root privileges.
+- Align the documented distribution support, module policy counts and optional
+  firewall scope with what is implemented and tested.
+
+### Documentation
+- Clarify that Arch Linux is the supported target; generic boot options and
+  external sysctl drop-ins are accommodated on a best-effort basis, while
+  other Arch-based derivatives are not officially supported or tested.
+- Correct `make check` description, `--skip-avahi`/`--skip-ufw` placement, and
+  the read-only versus root-required command behavior in `docs/USAGE.md`.
 
 ### Notes
 - UFW is a basic inbound firewall, not an egress filter, DNS anti-leak rule set
