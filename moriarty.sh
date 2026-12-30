@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Moriarty - host privacy/hardening profile for Arch Linux and derivatives.
+# Moriarty - host privacy/hardening profile for Arch Linux.
 #
 # Requires: systemd, NetworkManager (unless --skip-network), pacman,
 # dnscrypt-proxy and bind (installed by the DNS phase unless --skip-dns).

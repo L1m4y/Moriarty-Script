@@ -93,7 +93,7 @@ sudo ./moriarty-restore.sh /root/moriarty-backup.<timestamp>
 
 ### Requirements
 
-- Arch Linux or a compatible derivative (`pacman`, `systemd`, `NetworkManager`)
+- Arch Linux (`pacman`, `systemd`, `NetworkManager`). Other Arch-based derivatives are not officially supported; see [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md).
 - Root privileges (`sudo`)
 - When DNS is enabled, Moriarty refuses active competing network managers (`systemd-networkd`, `dhcpcd` (including instances), `ConnMan`, `netctl`) and iwd's built-in network configuration. iwd remains compatible as a NetworkManager Wi-Fi backend when `EnableNetworkConfiguration` is disabled.
 - Keep `lib/common.sh`, `lib/restore-policy.sh`, `lib/network-audit.sh`,
