@@ -55,9 +55,12 @@ logic behaves as intended. It does not prove that a full apply works.
 
 ## Integration matrix
 
-The following scenarios must be exercised on a real Arch installation. None of
-them has been recorded in this repository yet; the status column intentionally
-says **pending** and must not be read as a passing result.
+The following scenarios must be exercised on a real Arch installation. Unless
+a row says otherwise, the status column intentionally says **pending** and
+must not be read as a passing result. The first recorded real-system evidence
+covers I6 and I12 on an Arch variant over wired Ethernet (see
+[`docs/evidence/prueba-pc-variante-arch.md`](evidence/prueba-pc-variante-arch.md));
+that does not close those rows for an official Arch installation.
 
 | ID | Scenario | Setup | Key checks | Status |
 |----|----------|-------|------------|--------|
@@ -66,13 +69,13 @@ says **pending** and must not be read as a passing result.
 | I3 | IPv6 SLAAC | Network with router advertisements | privacy/temporary addresses, no EUI-64 IID, DNS over IPv6 still loopback | pending |
 | I4 | Static address profile | Manual IPv4/IPv6 profile | default run skips the profile with a warning; `--force-profile-dns` clears DNS and keeps connectivity | pending |
 | I5 | Corporate 802.1X / captive portal | WPA-Enterprise or portal network | 802.1X profile skipped; portal reachable; no silent DNS bypass | pending |
-| I6 | Reboot persistence | Reboot after a clean apply | sysctl values, dnscrypt, resolved, NM identity, avahi, BBR survive; MAC and DHCP identity rotate | pending |
+| I6 | Reboot persistence | Reboot after a clean apply | sysctl values, dnscrypt, resolved, NM identity, avahi, BBR survive; MAC and DHCP identity rotate | verified on an Arch variant, wired (see evidence); official Arch clean install pending |
 | I7 | Interrupted apply | SIGINT/SIGKILL between phases | next run works; a failed phase rolls back resolver files unless `--no-rollback` | pending |
 | I8 | Restore | Apply, then `moriarty-restore.sh` | files, NM profiles, runtime sysctl, and unit states return; DNS keeps working | pending |
 | I9 | Upstream failure | Block the DNSCrypt/DoH upstreams | no plaintext fallback; failure is explicit | pending |
 | I10 | BBR | Kernel with `tcp_bbr` as a module | module loads, `bbr` is active, `/etc/modules-load.d/99-moriarty-bbr.conf` exists, survives reboot | pending |
 | I11 | Avahi | Avahi installed and enabled | config accepted, service and socket active, `disable-publishing` in `[publish]` only | pending |
-| I12 | Identity rotation | Two reboots on the same network | MAC and DHCP identifiers change across boots, stable within a boot | pending |
+| I12 | Identity rotation | Two reboots on the same network | MAC and DHCP identifiers change across boots, stable within a boot | verified on an Arch variant, wired, via NetworkManager journal across boots (see evidence); official Arch pending |
 | I13 | `--skip-dns` | Applied system or clean install | `90-dns-none.conf` is not written, per-profile DNS and `resolv.conf` stay untouched, and a previous drop-in triggers a warning | pending |
 | I14 | Concurrent apply and restore | Two terminals | The second process exits on the shared lock; no interleaved writes | pending |
 | I15 | Resolver metadata failure | Block `dnscrypt-proxy -list` or make it exceed 30 s | the run aborts and rolls back instead of switching to unverified resolvers | pending |
@@ -119,6 +122,10 @@ changed. For I7 and I8, keep the backup directory path and the restore output.
 
 ## Status
 
-As of the last documentation update, the repository contains no recorded
-real-hardware results: only the automated CI checks above. Treat the matrix as
-a protocol to follow, not as evidence that has already been collected.
+As of the last documentation update, the repository contains one recorded
+real-system evidence file (`docs/evidence/prueba-pc-variante-arch.md`):
+I6/I12 verified on an Arch variant over wired Ethernet, plus read-only modes
+and the full test suite on that machine. There are still no recorded results
+for an official Arch clean installation, Wi-Fi, IPv6 SLAAC or the opt-in
+Chrony/UFW paths. Treat the rest of the matrix as a protocol to follow, not
+as evidence that has already been collected.
