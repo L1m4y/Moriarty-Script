@@ -249,7 +249,9 @@ main() {
 
   if ((ASSUME_YES == 0 && DRY_RUN == 0)); then
     [[ -t 0 ]] || die 'non-interactive shell: use --yes'
-    read -r -p 'Restore this backup and overwrite the managed configuration files? [y/N] ' answer
+    read -r -p 'Restore this backup and overwrite the managed configuration files? [y/N] ' answer || answer=''
+    # Global IFS excludes space, so trim whitespace the user may have typed.
+    answer=${answer//[[:space:]]/}
     [[ "$answer" =~ ^([yY]|[yY][eE][sS])$ ]] || {
       log 'Aborted.'
       exit 1

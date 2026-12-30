@@ -1335,11 +1335,17 @@ verify_dns() {
   if command -v resolvectl >/dev/null 2>&1; then
     local -a dns_tokens=()
     while IFS= read -r line; do
-      [[ "$line" == *:* ]] || continue
+      case "$line" in
+        'Global:'* | 'Global '* | 'Link '* | 'Delegate '*)
+          line=${line#*:}
+          ;;
+      esac
+      [[ -n "$line" ]] || continue
       # Moriarty sets IFS to newline/tab globally; resolvectl lists
       # multiple servers on one line separated by spaces, so split with
       # an explicit space/tab IFS instead of relying on word splitting.
-      IFS=$' \t' read -r -a dns_tokens <<<"${line#*:}"
+      # Lines without a colon are wrapped continuations and are split too.
+      IFS=$' \t' read -r -a dns_tokens <<<"$line"
       for token in "${dns_tokens[@]}"; do
         [[ -n "$token" ]] || continue
         if ! dns_is_loopback "$token"; then
@@ -2022,7 +2028,9 @@ main() {
     [[ -t 0 ]] || die 'non-interactive shell: use --yes'
     printf '%sThis modifies /etc, kernel settings, NetworkManager and DNS.%s\n' \
       "$YELLOW" "$RESET"
-    read -r -p 'Continue? [y/N] ' answer
+    read -r -p 'Continue? [y/N] ' answer || answer=''
+    # Global IFS excludes space, so trim whitespace the user may have typed.
+    answer=${answer//[[:space:]]/}
     [[ "$answer" =~ ^([yY]|[yY][eE][sS])$ ]] || {
       log 'Aborted.'
       exit 1

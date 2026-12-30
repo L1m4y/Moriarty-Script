@@ -1070,6 +1070,18 @@ else
   fail 'check rejects a foreign DNS server listed after a loopback'
   cat "$WORK_DIR/check-resolvectl-foreign.out" >&2
 fi
+# resolvectl wraps long server lists onto continuation lines without a colon.
+FAKE_RESOLVECTL=$'127.0.0.1\n        ::1\n        8.8.8.8'
+if run_check_fixture "$check_root" "$WORK_DIR/check-resolvectl-wrapped.out"; then
+  fail 'check rejects a foreign DNS server on a wrapped resolvectl line'
+  cat "$WORK_DIR/check-resolvectl-wrapped.out" >&2
+elif grep -Fq 'foreign DNS server 8.8.8.8' "$WORK_DIR/check-resolvectl-wrapped.out" &&
+  ! grep -Fq 'foreign DNS server :1' "$WORK_DIR/check-resolvectl-wrapped.out"; then
+  pass 'check rejects a foreign DNS server on a wrapped resolvectl line'
+else
+  fail 'check rejects a foreign DNS server on a wrapped resolvectl line'
+  cat "$WORK_DIR/check-resolvectl-wrapped.out" >&2
+fi
 unset FAKE_RESOLVECTL
 
 # The persistent report must use a fresh, private pathname and never follow
