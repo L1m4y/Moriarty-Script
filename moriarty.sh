@@ -1333,10 +1333,14 @@ verify_dns() {
     record_status 'mismatch' 'NSS/getent resolution failed'
   fi
   if command -v resolvectl >/dev/null 2>&1; then
+    local -a dns_tokens=()
     while IFS= read -r line; do
       [[ "$line" == *:* ]] || continue
-      for token in ${line#*:}; do
-        token=$(printf '%s' "$token" | tr -d '[:space:]')
+      # Moriarty sets IFS to newline/tab globally; resolvectl lists
+      # multiple servers on one line separated by spaces, so split with
+      # an explicit space/tab IFS instead of relying on word splitting.
+      IFS=$' \t' read -r -a dns_tokens <<<"${line#*:}"
+      for token in "${dns_tokens[@]}"; do
         [[ -n "$token" ]] || continue
         if ! dns_is_loopback "$token"; then
           record_status 'mismatch' "systemd-resolved still lists foreign DNS server $token"

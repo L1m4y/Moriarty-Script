@@ -1049,6 +1049,29 @@ else
   cat "$WORK_DIR/check-good.out" >&2
 fi
 
+# resolvectl lists multiple DNS servers on one line separated by spaces.
+# Moriarty runs with IFS set to newline/tab, so verify_dns must split the
+# line explicitly instead of relying on word splitting.
+FAKE_RESOLVECTL='127.0.0.1 ::1'
+if run_check_fixture "$check_root" "$WORK_DIR/check-resolvectl-two-loopback.out"; then
+  pass 'check accepts two loopback DNS servers on one resolvectl line'
+else
+  fail 'check accepts two loopback DNS servers on one resolvectl line'
+  cat "$WORK_DIR/check-resolvectl-two-loopback.out" >&2
+fi
+FAKE_RESOLVECTL='127.0.0.1 8.8.8.8'
+if run_check_fixture "$check_root" "$WORK_DIR/check-resolvectl-foreign.out"; then
+  fail 'check rejects a foreign DNS server listed after a loopback'
+  cat "$WORK_DIR/check-resolvectl-foreign.out" >&2
+elif grep -Fq 'foreign DNS server 8.8.8.8' "$WORK_DIR/check-resolvectl-foreign.out" &&
+  ! grep -Fq '127.0.0.18.8.8.8' "$WORK_DIR/check-resolvectl-foreign.out"; then
+  pass 'check rejects a foreign DNS server listed after a loopback'
+else
+  fail 'check rejects a foreign DNS server listed after a loopback'
+  cat "$WORK_DIR/check-resolvectl-foreign.out" >&2
+fi
+unset FAKE_RESOLVECTL
+
 # The persistent report must use a fresh, private pathname and never follow
 # the historical predictable /tmp path if an unprivileged user planted a symlink.
 legacy_report=/tmp/moriarty-check-report.txt
