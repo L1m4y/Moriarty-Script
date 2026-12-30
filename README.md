@@ -22,9 +22,9 @@ A single-command configuration profile for per-boot network identity, encrypted 
 
 | # | Phase | Description |
 |:-:|-------|-------------|
-| 1 | **Dependencies** | Installs `dnscrypt-proxy` and `bind` (for `dig`) by default; `chrony` and `ufw`/`iptables`/`nftables` are installed only when their explicit opt-in flags are selected |
+| 1 | **Dependencies** | Installs `dnscrypt-proxy` and `bind` (for `dig`) by default; `chrony` is installed only with `--enable-chrony-nts`, and `ufw`/`iptables`/`nftables` only with `--enable-firewall` |
 | 2 | **Sysctl hardening** | 39 kernel/network tunables in `balanced` (44 in `strict`): hides kernel pointers and dmesg, ASLR, BPF and io_uring limits, redirect/source-route/martian controls, `rp_filter=2`, `protected_*`, `arp_ignore`/`arp_announce`, core dumps and IPv6 privacy. `arp_filter`, `tcp_synack_retries` and (in `balanced`) `kernel.sysrq=0` are not set. Performance tuning is opt-in via `--performance` and lives in a separate file |
-| 3 | **Module blacklist** | Disables 27 obscure protocols and filesystems (`dccp`, `sctp`, `x25`, `atm`, `hfs`, `cramfs`, `squashfs`...) through `install ... /bin/false`. Built-in modules and manual `insmod` are not covered; `squashfs` is included, so Live ISO / install media will not mount unless the module is available |
+| 3 | **Module blacklist** | Disables 25 obscure protocols and filesystems (`dccp`, `sctp`, `x25`, `atm`, `hfs`, `cramfs`...) through `install ... /bin/false`; `strict` adds `squashfs` and `udf` (27 total). Built-in modules and manual `insmod` are not covered; blocking `squashfs` in `strict` means Live ISO / install media will not mount unless the module is available |
 | 4 | **Identity per boot** | NetworkManager derives MAC, DHCP client-id, DHCPv6 DUID and IPv6 interface-ID from one per-boot `stable-id`: identity is stable while a boot lasts and rotates after every reboot. No hostname is sent over DHCP and IPv6 privacy extensions are enabled |
 | 5 | **Encrypted DNS** | `dnscrypt-proxy` on `127.0.0.1:53`, DNSSEC- and no-log-required, DNS-filtering disabled. NetworkManager's DNS integration is disabled so system-managed lookups use the proxy; applications with their own DoH or direct DNS can still bypass it |
 | 6 | **resolved / Avahi / UFW sysctl** | `systemd-resolved` is configured to use dnscrypt for NSS/managed programs, while `/etc/resolv.conf` points directly at the proxy; LLMNR and `systemd-resolved` mDNS are disabled; Avahi publishing is silenced; UFW sysctl alignment is separate from the optional firewall profile |
@@ -93,7 +93,7 @@ sudo ./moriarty-restore.sh /root/moriarty-backup.<timestamp>
 
 ### Requirements
 
-- Arch Linux (`pacman`, `systemd`, `NetworkManager`). Other Arch-based derivatives are not officially supported; see [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md).
+- Arch Linux (`pacman`, `systemd`, `NetworkManager`). Generic boot options and external sysctl drop-ins are accommodated where detected, but other Arch-based derivatives are not officially supported or tested; see [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md).
 - Root privileges (`sudo`)
 - When DNS is enabled, Moriarty refuses active competing network managers (`systemd-networkd`, `dhcpcd` (including instances), `ConnMan`, `netctl`) and iwd's built-in network configuration. iwd remains compatible as a NetworkManager Wi-Fi backend when `EnableNetworkConfiguration` is disabled.
 - Keep `lib/common.sh`, `lib/restore-policy.sh`, `lib/network-audit.sh`,

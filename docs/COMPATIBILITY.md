@@ -1,6 +1,6 @@
 # Compatibility notes
 
-- Supported on Arch Linux only, because of `pacman`. Other Arch-based derivatives are not officially supported or tested.
+- Supported on Arch Linux only, because of `pacman`. Generic boot options and external sysctl drop-ins are accommodated where detected, but other Arch-based derivatives are not officially supported or tested.
 - Requires `systemd`, `NetworkManager`, `nmcli`, `modprobe`, and a standard
   `/etc/os-release`.
 - `vm.*`, `dev.tty.legacy_tiocsti`, `kernel.io_uring_disabled`, and BPF keys may
