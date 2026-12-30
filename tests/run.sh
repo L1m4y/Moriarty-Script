@@ -466,6 +466,18 @@ fi
 # Firewall preflight accepts an empty baseline but refuses externally-managed rules.
 firewall_bin="$WORK_DIR/firewall-preflight-bin"
 mkdir -p "$firewall_bin"
+cat >"$firewall_bin/ufw" <<'MOCK'
+#!/usr/bin/env bash
+case "$*" in
+  "show added")
+    printf "Added user rules (see 'ufw status' for running firewall):\n"
+    if [[ ${FAKE_UFW_RULES:-0} == 1 ]]; then
+      printf 'ufw allow 2222/tcp\n'
+    fi
+    ;;
+  *) exit 2 ;;
+esac
+MOCK
 cat >"$firewall_bin/nft" <<'MOCK'
 #!/usr/bin/env bash
 [[ "$*" == "list ruleset" ]] || exit 2
@@ -514,6 +526,16 @@ if FAKE_IPTABLES_RULES=1 PATH="$firewall_bin:$PATH" assert_exit 1 bash -c '
   pass 'firewall preflight rejects pre-existing iptables rules'
 else
   fail 'firewall preflight rejects pre-existing iptables rules'
+fi
+if FAKE_UFW_RULES=1 PATH="$firewall_bin:$PATH" assert_exit 1 bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  FIREWALL_ALREADY_ACTIVE=0
+  preflight_firewall_rules
+' _ "$PROG_DIR"; then
+  pass 'firewall preflight rejects pre-existing UFW user rules'
+else
+  fail 'firewall preflight rejects pre-existing UFW user rules'
 fi
 
 # SSH protection refuses to enable UFW remotely without a source-scoped exception.
