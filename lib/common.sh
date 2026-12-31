@@ -392,7 +392,11 @@ restore_systemd_states() {
     esac
     case "$enabled" in
       masked | masked-runtime)
-        if [[ "$active" == active ]]; then
+        # The unit was unmasked above when it was masked, but a unit that
+        # is already active needs no start: starting a masked unit fails
+        # even when it kept running after being masked without --now.
+        if [[ "$active" == active ]] &&
+          ! systemctl is-active --quiet "$unit" 2>/dev/null; then
           run systemctl start "$unit" || {
             warn "could not start $unit before restoring its mask"
             status=1

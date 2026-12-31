@@ -16,6 +16,13 @@
 - Chrony/UFW preflight builders and their verification reads now honor
   `MORIARTY_ROOT` through `hostpath`, so they can be tested against an
   isolated root without real root privileges.
+- `--check --enable-firewall` now verifies the managed UFW policies and
+  IPv6 defaults even when UFW was already active, instead of reporting the
+  pre-existing installation as unchecked.
+- The Avahi and UFW sysctl setters honor dry-run without creating temporary
+  files in the managed directories or replacing the managed files.
+- Restore no longer issues a start for a masked unit that is already
+  active before re-applying its mask.
 
 ### Documentation
 - Record sanitized real-system evidence (lint, full test suite, apply plus

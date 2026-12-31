@@ -293,7 +293,7 @@ detect_existing_ufw() {
 verify_firewall_profile() {
   local status
   report_section 'UFW firewall'
-  if ((FIREWALL_ALREADY_ACTIVE)); then
+  if ((FIREWALL_ALREADY_ACTIVE && CHECK_ONLY == 0)); then
     report_line 'info' 'UFW was already active and was not modified'
     return 0
   fi

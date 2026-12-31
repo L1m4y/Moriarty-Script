@@ -1364,11 +1364,16 @@ verify_dns() {
 # ---------------------------------------------------------------------------
 
 set_avahi_publishing_off() {
-  local file=/etc/avahi/avahi-daemon.conf temporary
+  local file temporary
+  file=$(hostpath /etc/avahi/avahi-daemon.conf)
   [[ -f "$file" ]] || {
     warn 'Avahi is not installed; skipping its configuration'
     return 0
   }
+  if ((DRY_RUN)); then
+    printf '  [dry-run] would update %s\n' "$file"
+    return 0
+  fi
   backup_path "$file"
   temporary=$(mktemp /etc/avahi/.avahi-daemon.conf.moriarty.XXXXXX) ||
     die 'cannot create Avahi temporary file'
@@ -1412,8 +1417,14 @@ set_avahi_publishing_off() {
 }
 
 set_ufw_sysctl() {
-  local key=$1 value=$2 file=/etc/ufw/sysctl.conf temporary output
+  local key=$1 value=$2 temporary output
+  local file
+  file=$(hostpath /etc/ufw/sysctl.conf)
   [[ -f "$file" ]] || return 0
+  if ((DRY_RUN)); then
+    printf '  [dry-run] would set %s=%s in %s\n' "$key" "$value" "$file"
+    return 0
+  fi
   backup_path "$file"
   temporary=$(mktemp /etc/ufw/.sysctl.conf.moriarty.XXXXXX) ||
     die 'cannot create UFW sysctl temporary file'

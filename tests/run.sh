@@ -533,6 +533,33 @@ else
   fail 'Chrony NTS verification reads its config through MORIARTY_ROOT'
 fi
 
+# The Avahi/UFW setters must honor DRY_RUN before creating any temporary
+# file in the managed directory or replacing the managed file.
+dry_setters_root="$WORK_DIR/dry-run-setters-root"
+mkdir -p "$dry_setters_root/etc/avahi" "$dry_setters_root/etc/ufw"
+printf '[server]\n[publish]\ndisable-publishing=no\n' \
+  >"$dry_setters_root/etc/avahi/avahi-daemon.conf"
+printf 'net.ipv4.conf.all.rp_filter=1\n' >"$dry_setters_root/etc/ufw/sysctl.conf"
+if bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  ROOT_PREFIX="$2"
+  DRY_RUN=1
+  set_avahi_publishing_off
+  set_ufw_sysctl net.ipv4.conf.all.rp_filter 2
+' _ "$PROG_DIR" "$dry_setters_root" >"$WORK_DIR/dry-run-setters.out" 2>&1 &&
+  grep -Fq '[dry-run] would update' "$WORK_DIR/dry-run-setters.out" &&
+  grep -Fq '[dry-run] would set net.ipv4.conf.all.rp_filter=2' \
+    "$WORK_DIR/dry-run-setters.out" &&
+  grep -q '^disable-publishing=no$' "$dry_setters_root/etc/avahi/avahi-daemon.conf" &&
+  grep -q '^net.ipv4.conf.all.rp_filter=1$' "$dry_setters_root/etc/ufw/sysctl.conf" &&
+  [[ -z "$(find "$dry_setters_root/etc" -name '*.moriarty.*' -print -quit)" ]]; then
+  pass 'Avahi and UFW sysctl setters honor dry-run without touching files'
+else
+  fail 'Avahi and UFW sysctl setters honor dry-run without touching files'
+  cat "$WORK_DIR/dry-run-setters.out" >&2
+fi
+
 # Firewall preflight accepts an empty baseline but refuses externally-managed rules.
 firewall_bin="$WORK_DIR/firewall-preflight-bin"
 mkdir -p "$firewall_bin"
@@ -1029,6 +1056,24 @@ fi
 printf 'install /bin/false\n'
 exit 0
 MOCK
+cat >"$check_bin/ufw" <<'MOCK'
+#!/usr/bin/env bash
+if [[ "${1:-}" == status && "${2:-}" == verbose ]]; then
+  printf '%s\n' "${FAKE_UFW_VERBOSE:-Status: active}"
+  [[ -n "${FAKE_UFW_VERBOSE:-}" ]] ||
+    printf '%s\n' 'Default: deny (incoming), allow (outgoing), deny (routed)'
+  exit 0
+fi
+if [[ "${1:-}" == status ]]; then
+  if [[ "${FAKE_UFW_ACTIVE:-0}" == 1 ]]; then
+    printf 'Status: active\n'
+  else
+    printf 'Status: inactive\n'
+  fi
+  exit 0
+fi
+exit 0
+MOCK
 chmod +x "$check_bin"/*
 
 mkdir -p \
@@ -1106,6 +1151,8 @@ run_check_fixture() {
     FAKE_DNSCRYPT_VERSION="${FAKE_DNSCRYPT_VERSION-2.1.21}" \
     FAKE_TIMEOUT_LOG="${FAKE_TIMEOUT_LOG:-$WORK_DIR/timeout.log}" \
     FAKE_BBR_MODULE_PRESENT="${FAKE_BBR_MODULE_PRESENT-0}" \
+    FAKE_UFW_ACTIVE="${FAKE_UFW_ACTIVE-0}" \
+    FAKE_UFW_VERBOSE="${FAKE_UFW_VERBOSE-}" \
     bash "$PROG_DIR/moriarty.sh" --check --no-color "$@" >"$output" 2>&1 || rc=$?
   report_path=$(sed -n 's/^Full report saved to //p' "$output" | tail -n 1)
   [[ -z "$report_path" ]] || CHECK_REPORTS+=("$report_path")
@@ -1153,6 +1200,34 @@ else
   cat "$WORK_DIR/check-resolvectl-wrapped.out" >&2
 fi
 unset FAKE_RESOLVECTL
+
+# --check --enable-firewall must verify the managed policies even when UFW
+# was already active before Moriarty ran.
+firewall_check_root=$(clone_check_root)
+mkdir -p "$firewall_check_root/etc/default"
+printf 'IPV6=yes\n' >"$firewall_check_root/etc/default/ufw"
+FAKE_UFW_ACTIVE=1
+if run_check_fixture "$firewall_check_root" "$WORK_DIR/check-firewall-active-ok.out" \
+  --enable-firewall; then
+  pass 'check verifies an already-active UFW using the managed policies'
+else
+  fail 'check verifies an already-active UFW using the managed policies'
+  cat "$WORK_DIR/check-firewall-active-ok.out" >&2
+fi
+FAKE_UFW_VERBOSE='Status: active
+Default: allow (incoming), allow (outgoing), deny (routed)'
+if run_check_fixture "$firewall_check_root" "$WORK_DIR/check-firewall-active-wrong.out" \
+  --enable-firewall; then
+  fail 'check rejects an already-active UFW with unmanaged policies'
+  cat "$WORK_DIR/check-firewall-active-wrong.out" >&2
+elif grep -Fq 'UFW state, policies or IPv6 defaults do not match' \
+  "$WORK_DIR/check-firewall-active-wrong.out"; then
+  pass 'check rejects an already-active UFW with unmanaged policies'
+else
+  fail 'check rejects an already-active UFW with unmanaged policies'
+  cat "$WORK_DIR/check-firewall-active-wrong.out" >&2
+fi
+unset FAKE_UFW_ACTIVE FAKE_UFW_VERBOSE
 
 # The persistent report must use a fresh, private pathname and never follow
 # the historical predictable /tmp path if an unprivileged user planted a symlink.
@@ -1974,6 +2049,14 @@ if [[ "${1:-}" == is-enabled ]]; then
   printf '%s\n' "${FAKE_SYSTEMD_ENABLE_STATE:-enabled}"
   [[ "${FAKE_SYSTEMD_ENABLE_STATE:-enabled}" != masked ]] || exit 1
 fi
+if [[ "${0##*/}" == systemctl && "${1:-}" == is-active ]]; then
+  [[ "${FAKE_SYSTEMD_ACTIVE_STATE:-active}" == active ]] && exit 0 || exit 3
+fi
+if [[ "${0##*/}" == systemctl && "${1:-}" == start &&
+  "${FAKE_SYSTEMD_ENABLE_STATE:-}" == masked* &&
+  "${FAKE_SYSTEMD_START_FAILS:-0}" == 1 ]]; then
+  exit 1
+fi
 exit 0
 MOCK
   chmod +x "$restore_bin/$tool"
@@ -2235,7 +2318,7 @@ rm -f "$invalid_state_backup/sysctl-runtime.tsv"
 printf 'dnscrypt-proxy.service\tmasked\tactive' >"$invalid_state_backup/systemd-units.tsv"
 chmod 0600 "$invalid_state_backup/systemd-units.tsv"
 : >"$restore_log"
-if RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" >"$WORK_DIR/restore-masked-active.out" 2>&1; then
+if FAKE_SYSTEMD_ACTIVE_STATE=inactive RESTORE_LOG="$restore_log" MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" >"$WORK_DIR/restore-masked-active.out" 2>&1; then
   pass 'restore completes for a previously active masked unit'
 else
   fail 'restore completes for a previously active masked unit'
@@ -2247,6 +2330,24 @@ if [[ -n "$start_line" && -n "$mask_line" && "$start_line" -lt "$mask_line" ]]; 
   pass 'restore starts an active unit before applying its mask'
 else
   fail 'restore starts an active unit before applying its mask'
+fi
+
+# A unit masked while running is already active: restore must not warn
+# about a failed start for it before re-applying the mask.
+: >"$restore_log"
+if FAKE_SYSTEMD_ENABLE_STATE=masked FAKE_SYSTEMD_ACTIVE_STATE=active \
+  FAKE_SYSTEMD_START_FAILS=1 RESTORE_LOG="$restore_log" \
+  MORIARTY_ROOT="$restore_root" PATH="$restore_bin:$PATH" \
+  "$PROG_DIR/moriarty-restore.sh" --yes "$invalid_state_backup" \
+  >"$WORK_DIR/restore-masked-active-running.out" 2>&1 &&
+  ! grep -Fq 'could not start dnscrypt-proxy.service before restoring its mask' \
+    "$WORK_DIR/restore-masked-active-running.out" &&
+  grep -q 'systemctl mask dnscrypt-proxy.service' "$restore_log" &&
+  ! grep -q 'systemctl start dnscrypt-proxy.service' "$restore_log"; then
+  pass 'restore does not start an already-active masked unit before re-masking'
+else
+  fail 'restore does not start an already-active masked unit before re-masking'
+  cat "$WORK_DIR/restore-masked-active-running.out" >&2
 fi
 
 linked_unit_path="$WORK_DIR/linked-dnscrypt-proxy.socket"
