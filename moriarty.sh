@@ -291,11 +291,11 @@ write_file() {
     cat >/dev/null
     return 0
   fi
-  backup_path "$destination"
   install -d -m 0755 -- "$directory"
   temporary=$(mktemp "$directory/.${destination##*/}.moriarty.XXXXXX") ||
     die "cannot create temporary file for $destination"
   register_temp "$temporary"
+  backup_path "$destination"
   if ! cat >"$temporary"; then
     rm -f -- "$temporary"
     die "cannot write temporary file for $destination"
@@ -1517,6 +1517,7 @@ verify_ufw() {
         if (index(line, key "=") == 1 || index(line, key " = ") == 1) {
           split(line, parts, "=")
           value = parts[2]
+          sub(/#.*$/, "", value)
           gsub(/[[:space:]]/, "", value)
           last = value
         }

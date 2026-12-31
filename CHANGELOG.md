@@ -23,6 +23,10 @@
   files in the managed directories or replacing the managed files.
 - Restore no longer issues a start for a masked unit that is already
   active before re-applying its mask.
+- UFW sysctl verification ignores trailing inline comments in
+  `/etc/ufw/sysctl.conf` values.
+- `write_file` creates its temporary file before recording the backup
+  manifest entry, so a failed temporary creation leaves no spurious entry.
 
 ### Documentation
 - Record sanitized real-system evidence (lint, full test suite, apply plus

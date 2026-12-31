@@ -1361,6 +1361,15 @@ else
   fail 'check fails when the UFW sysctl file is misaligned'
 fi
 
+ufw_comment_root=$(clone_check_root)
+sed -i 's|$| # managed|' "$ufw_comment_root/etc/ufw/sysctl.conf"
+if run_check_fixture "$ufw_comment_root" "$WORK_DIR/check-ufw-comments.out"; then
+  pass 'check ignores inline comments in the UFW sysctl file'
+else
+  fail 'check ignores inline comments in the UFW sysctl file'
+  cat "$WORK_DIR/check-ufw-comments.out" >&2
+fi
+
 perf_root=$(clone_check_root)
 printf '# fixture\n' >"$perf_root/etc/sysctl.d/99-moriarty-performance.conf"
 perf_cand="$WORK_DIR/check-performance.conf"

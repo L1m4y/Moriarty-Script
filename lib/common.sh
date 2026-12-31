@@ -68,6 +68,11 @@ ufw_saved_state() {
   esac
 }
 
+# Moriarty only manages ufw.service when UFW was inactive before apply.
+# When the firewall was already active, Moriarty left the service untouched,
+# so restore must not stop, disable or otherwise revert later user changes
+# to it either; verify/restore of the rules happens in
+# restore_ufw_firewall_state and in the managed-file manifest instead.
 skip_ufw_service_restore() {
   [[ "$1" == ufw.service ]] || return 1
   local saved_state
