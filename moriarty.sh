@@ -185,6 +185,18 @@ hostpath() {
 # counterpart of their exclusive lock so a timer-driven check never observes
 # a half-applied transition. Best effort: a missing lock file (nothing was
 # ever applied) or an acquisition timeout degrades to a warning.
+prune_check_reports() {
+  local dir=$1 keep=5 count=0 report_time report_path
+  [[ -d "$dir" ]] || return 0
+  while IFS=$'\t' read -r report_time report_path; do
+    [[ -f "$report_path" && ! -L "$report_path" ]] || continue
+    count=$((count + 1))
+    ((count <= keep)) && continue
+    rm -f -- "$report_path"
+  done < <(find "$dir" -maxdepth 1 -type f -name 'moriarty-check-report.*' \
+    -printf '%T@\t%p\n' 2>/dev/null | sort -nr)
+}
+
 acquire_check_lock() {
   local lock_file="${ROOT_PREFIX}${LOCK_FILE}" timeout=$1
   [[ -e "$lock_file" && -r "$lock_file" ]] || return 0
@@ -1882,6 +1894,7 @@ run_check() {
   saved_report=$(mktemp /tmp/moriarty-check-report.XXXXXX) ||
     die 'cannot create a secure copy of the check report'
   if cp -- "$REPORT_FILE" "$saved_report"; then
+    prune_check_reports /tmp
     log "Full report saved to $saved_report"
   else
     rm -f -- "$saved_report"

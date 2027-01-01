@@ -1350,6 +1350,33 @@ unset MORIARTY_CHECK_LOCK_TIMEOUT
 kill -- -"$lock_holder" 2>/dev/null
 wait "$lock_holder" 2>/dev/null || true
 
+# Retained check reports are pruned to the five newest regular files;
+# symlinks with the same prefix are never followed or removed.
+report_prune_dir="$WORK_DIR/check-reports-prune"
+mkdir -p "$report_prune_dir"
+for report_index in 1 2 3 4 5 6 7; do
+  printf 'report %s\n' "$report_index" \
+    >"$report_prune_dir/moriarty-check-report.00${report_index}"
+  touch -d "2026-01-0${report_index} 00:00:00" \
+    "$report_prune_dir/moriarty-check-report.00${report_index}"
+done
+ln -s "$report_prune_dir/moriarty-check-report.007" \
+  "$report_prune_dir/moriarty-check-report.link"
+if bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  prune_check_reports "$2"
+' _ "$PROG_DIR" "$report_prune_dir" &&
+  [[ $(find "$report_prune_dir" -maxdepth 1 -type f \
+    -name 'moriarty-check-report.*' | wc -l) -eq 5 &&
+  -f "$report_prune_dir/moriarty-check-report.007" &&
+  ! -e "$report_prune_dir/moriarty-check-report.001" &&
+  -L "$report_prune_dir/moriarty-check-report.link" ]]; then
+  pass 'check report retention keeps the five newest regular reports'
+else
+  fail 'check report retention keeps the five newest regular reports'
+fi
+
 # The persistent report must use a fresh, private pathname and never follow
 # the historical predictable /tmp path if an unprivileged user planted a symlink.
 legacy_report=/tmp/moriarty-check-report.txt
