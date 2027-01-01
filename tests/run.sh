@@ -90,6 +90,7 @@ cat <<'SOCKETS'
 tcp LISTEN 0 128 127.0.0.1:22 0.0.0.0:*
 udp UNCONN 0 0 [::]:5353 [::]:*
 tcp LISTEN 0 128 0.0.0.0:80 0.0.0.0:* users:(("nginx",pid=42,fd=3))
+tcp LISTEN 0 128 127.0.0.1:9090 0.0.0.0:* users:(("alpha",pid=11,fd=3)) users:(("beta",pid=22,fd=4))
 tcp 0 128 192.0.2.4:443 0.0.0.0:*
 tcp LISTEN 0 128
 SOCKETS
@@ -99,6 +100,8 @@ if PATH="$socket_bin:$PATH" bash -c 'source "$1/lib/network-audit.sh"; IFS=$(pri
   grep -q '\[LOOPBACK\].*127.0.0.1:22' "$WORK_DIR/socket-parser.out" &&
   grep -q '\[WILDCARD\].*\[::\]:5353' "$WORK_DIR/socket-parser.out" &&
   grep -q '\[WILDCARD\].*0.0.0.0:80.*nginx' "$WORK_DIR/socket-parser.out" &&
+  grep -Fq 'users:(("alpha",pid=11,fd=3)) users:(("beta",pid=22,fd=4))' \
+    "$WORK_DIR/socket-parser.out" &&
   [[ $(grep -c '\[unparsed\]' "$WORK_DIR/socket-parser.out") -eq 2 ]]; then
   pass 'socket audit parses valid TCP/UDP rows and preserves malformed rows as unparsed'
 else

@@ -27,6 +27,8 @@
   `/etc/ufw/sysctl.conf` values.
 - `write_file` creates its temporary file before recording the backup
   manifest entry, so a failed temporary creation leaves no spurious entry.
+- Network audit joins multi-token `ss` process columns with spaces instead
+  of newlines under the global IFS.
 
 ### Documentation
 - Record sanitized real-system evidence (lint, full test suite, apply plus

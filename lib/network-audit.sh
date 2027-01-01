@@ -64,6 +64,9 @@ network_audit_sockets() {
     protocol=${fields[0]}
     state=${fields[1]}
     local_endpoint=${fields[4]}
+    # ${fields[*]:6} joins with the first IFS character; the global IFS
+    # would embed newlines between process tokens instead of spaces.
+    local IFS=' '
     process=${fields[*]:6}
     scope=$(network_audit_scope "$local_endpoint")
     case "$scope" in
