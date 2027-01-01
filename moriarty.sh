@@ -571,9 +571,28 @@ capture_sysctl_state() {
   done
 }
 
+bpf_lock_dropins() {
+  local dir path
+  for dir in /etc/sysctl.d /run/sysctl.d /usr/lib/sysctl.d; do
+    dir=$(hostpath "$dir")
+    for path in "$dir"/*.conf; do
+      [[ -f "$path" && ! -L "$path" ]] || continue
+      [[ "${path##*/}" == '99-moriarty-hardening.conf' ]] && continue
+      if grep -Eq '^[[:space:]]*kernel\.unprivileged_bpf_disabled[[:space:]]*=[[:space:]]*1([[:space:]]*(#.*)?)?$' \
+        "$path" 2>/dev/null; then
+        printf '%s\n' "$path"
+      fi
+    done
+  done
+}
+
+bpf_lock_dropin_summary() {
+  bpf_lock_dropins | awk 'NR > 1 { printf ", " } { printf "%s", $0 }'
+}
+
 apply_sysctl_profile() {
   local candidate=$1 destination=$2 label=$3
-  local line key expected current actual temporary
+  local line key expected current actual temporary pinning pinning_suffix
   temporary=$(mktemp "$BACKUP_DIR/sysctl-filtered.XXXXXX")
   register_temp "$temporary"
   report_section "$label"
@@ -606,9 +625,15 @@ apply_sysctl_profile() {
       fi
     else
       if [[ "$key" == 'kernel.unprivileged_bpf_disabled' && "$expected" == '2' && "$current" == '1' ]]; then
-        # 1 is locked until reboot: persist 2 so the next boot applies it.
-        warn "$key is 1 and cannot change until reboot; 2 will apply at the next boot"
-        report_line 'pending-reboot' "$key = $expected is scheduled for the next boot"
+        # 1 is locked until reboot: persist 2 so the next boot applies it,
+        # unless an earlier drop-in keeps pinning 1 (then rebooting alone
+        # changes nothing while that file remains).
+        pinning=$(bpf_lock_dropin_summary)
+        pinning_suffix=''
+        [[ -z "$pinning" ]] ||
+          pinning_suffix="; pinning drop-in(s): $pinning (a reboot alone will not clear this while they remain)"
+        warn "$key is 1 and cannot change until reboot; 2 will apply at the next boot$pinning_suffix"
+        report_line 'pending-reboot' "$key = $expected is scheduled for the next boot$pinning_suffix"
         SYSCTL_PENDING_REBOOT=$((SYSCTL_PENDING_REBOOT + 1))
         printf '%s = %s\n' "$key" "$expected" >>"$temporary"
       else
@@ -635,7 +660,7 @@ apply_performance_profile() {
 }
 
 load_and_verify_sysctl() {
-  local log line key expected actual path failed_key
+  local log line key expected actual path failed_key pinning pinning_suffix
   local -a bad_keys=()
   report_section 'sysctl load'
 
@@ -643,13 +668,10 @@ load_and_verify_sysctl() {
   # unprivileged_bpf_disabled=1. Applied before Moriarty's file at boot, that
   # locks the key to 1 for the boot, so Moriarty's 2 cannot take effect until
   # that other file changes. Report the conflict instead of blaming our file.
-  for path in /etc/sysctl.d/*.conf; do
-    [[ -f "$path" && "$path" != '/etc/sysctl.d/99-moriarty-hardening.conf' ]] || continue
-    if grep -Eq '^[[:space:]]*kernel\.unprivileged_bpf_disabled[[:space:]]*=[[:space:]]*1[[:space:]]*$' "$path" 2>/dev/null; then
-      warn "$path pins kernel.unprivileged_bpf_disabled=1 and may override Moriarty's 2 at boot"
-      report_line 'warning' "$path pins kernel.unprivileged_bpf_disabled=1; Moriarty's 2 may stay pending until that file changes"
-    fi
-  done
+  while IFS= read -r path; do
+    warn "$path pins kernel.unprivileged_bpf_disabled=1 and may override Moriarty's 2 at boot"
+    report_line 'warning' "$path pins kernel.unprivileged_bpf_disabled=1; Moriarty's 2 may stay pending until that file changes"
+  done < <(bpf_lock_dropins)
 
   # Test each Moriarty file on its own. (Attributing a global
   # `sysctl --system` failure by grepping for our basename always matches the
@@ -675,8 +697,12 @@ load_and_verify_sysctl() {
         tolerated=0
       done
       if ((tolerated)); then
-        warn "$path: kernel.unprivileged_bpf_disabled stays 1 until reboot; 2 is persisted"
-        report_line 'pending-reboot' 'kernel.unprivileged_bpf_disabled = 2 is scheduled for the next boot'
+        pinning=$(bpf_lock_dropin_summary)
+        pinning_suffix=''
+        [[ -z "$pinning" ]] ||
+          pinning_suffix="; pinning drop-in(s): $pinning (a reboot alone will not clear this while they remain)"
+        warn "$path: kernel.unprivileged_bpf_disabled stays 1 until reboot; 2 is persisted$pinning_suffix"
+        report_line 'pending-reboot' "kernel.unprivileged_bpf_disabled = 2 is scheduled for the next boot$pinning_suffix"
       else
         cat "$log" >&2
         rm -f -- "$log"
@@ -720,7 +746,11 @@ load_and_verify_sysctl() {
       fi
       if ! expected_matches "$key" "$expected" "$actual"; then
         if [[ "$key" == 'kernel.unprivileged_bpf_disabled' && "$expected" == '2' && "$actual" == '1' ]]; then
-          report_line 'pending-reboot' "$key stays 1 until reboot; 2 applies on the next boot"
+          pinning=$(bpf_lock_dropin_summary)
+          pinning_suffix=''
+          [[ -z "$pinning" ]] ||
+            pinning_suffix="; pinning drop-in(s): $pinning (a reboot alone will not clear this while they remain)"
+          report_line 'pending-reboot' "$key stays 1 until reboot; 2 applies on the next boot$pinning_suffix"
           SYSCTL_PENDING_REBOOT=$((SYSCTL_PENDING_REBOOT + 1))
         else
           record_status 'mismatch' "$key was overridden after sysctl --system (expected '$expected', got '$actual')"
@@ -742,7 +772,7 @@ load_and_verify_sysctl() {
 }
 
 check_sysctl_candidate() {
-  local candidate=$1 label=${2:-hardening} line key expected actual
+  local candidate=$1 label=${2:-hardening} line key expected actual pinning pinning_suffix
   report_section "sysctl audit: $label"
   while IFS= read -r line; do
     [[ "$line" =~ ^[[:space:]]*# ]] && continue

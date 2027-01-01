@@ -620,6 +620,34 @@ else
   cat "$nmcli_error_backup/report.txt" >&2
 fi
 
+# The BPF lock helper must name the external drop-ins pinning 1 (across the
+# sysctl.d directories) and exclude Moriarty's own file.
+bpf_root="$WORK_DIR/bpf-dropins-root"
+mkdir -p "$bpf_root/etc/sysctl.d" "$bpf_root/run/sysctl.d" \
+  "$bpf_root/usr/lib/sysctl.d"
+printf 'kernel.unprivileged_bpf_disabled = 1 # local hardening\n' \
+  >"$bpf_root/etc/sysctl.d/50-hardening.conf"
+printf 'kernel.unprivileged_bpf_disabled=1\n' \
+  >"$bpf_root/usr/lib/sysctl.d/10-default.conf"
+printf 'kernel.unprivileged_bpf_disabled = 2\n' \
+  >"$bpf_root/etc/sysctl.d/99-moriarty-hardening.conf"
+printf 'kernel.unprivileged_bpf_disabled = 1\n' \
+  >"$bpf_root/run/sysctl.d/99-moriarty-hardening.conf"
+bpf_summary=$(bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  ROOT_PREFIX="$2"
+  bpf_lock_dropin_summary
+' _ "$PROG_DIR" "$bpf_root")
+if [[ "$bpf_summary" == *"$bpf_root/etc/sysctl.d/50-hardening.conf"* &&
+  "$bpf_summary" == *"$bpf_root/usr/lib/sysctl.d/10-default.conf"* &&
+  "$bpf_summary" != *"99-moriarty-hardening.conf"* ]]; then
+  pass 'BPF lock helper names external drop-ins pinning one'
+else
+  fail 'BPF lock helper names external drop-ins pinning one'
+  printf '%s\n' "$bpf_summary" >&2
+fi
+
 # Firewall preflight accepts an empty baseline but refuses externally-managed rules.
 firewall_bin="$WORK_DIR/firewall-preflight-bin"
 mkdir -p "$firewall_bin"
