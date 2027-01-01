@@ -31,6 +31,12 @@
   or source-routing topologies; applying it globally can break bridges,
   containers and virtualized interfaces. `arp_ignore=1` and `arp_announce=2`
   change ARP behaviour and should be checked on bridges and multihomed hosts.
+  In bridged QEMU/KVM or macvlan/macvtap setups where guests must reach the
+  host itself (or a host-provided gateway) at an address configured on a
+  different interface, the strict host-model ARP policy can prevent guests
+  from resolving that address. Reproduce with guests attached before relying
+  on it; per-interface values cannot relax the `conf/all` maximum the kernel
+  applies, so adjust the generated sysctl file deliberately for that lab.
 - `tcp_synack_retries` is left at the kernel default (`5`). Lowering it is not a
   privacy control and can break connections on lossy or high-latency links.
 - `kernel.unprivileged_bpf_disabled` is set to `2`: unprivileged BPF stays

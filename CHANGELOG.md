@@ -29,6 +29,17 @@
   manifest entry, so a failed temporary creation leaves no spurious entry.
 - Network audit joins multi-token `ss` process columns with spaces instead
   of newlines under the global IFS.
+- Restore dry-runs take a shared lock before reading backup metadata, so
+  validation cannot observe a half-written manifest from a concurrent apply.
+- `--check` retains only the five newest saved reports in `/tmp`.
+- The SSH firewall preflight refusal now explains both the remote case
+  (preserve `SSH_CONNECTION` through sudo) and the local-console case
+  (temporarily stop `sshd.service`/`sshd.socket`). The refusal itself is
+  unchanged.
+- Pending `kernel.unprivileged_bpf_disabled=2` reports now name the exact
+  drop-in files pinning `1` and note that a reboot alone will not clear
+  the state while they remain.
+- `kernel.printk` verification no longer spawns `awk` per field.
 - Restore stops socket units before their services, so a stopped service
   cannot be reactivated on demand by its still-active socket.
 - `--check` takes a shared lock on the apply/restore lock file (best
@@ -47,6 +58,8 @@
   the CI checkout action by commit SHA.
 - Add an Arch `PKGBUILD` (with a `--check-resolvers` systemd timer) under
   `packaging/` and CI badges to the README.
+- Document cold-start clock skew, and the bridged-VM caveat for the strict
+  ARP sysctls, in `docs/COMPATIBILITY.md`.
 
 ## 2.6.0
 
