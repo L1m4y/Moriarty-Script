@@ -497,18 +497,22 @@ EOF
 expected_matches() {
   local key=$1 expected=$2 actual=$3
   if [[ "$key" == 'kernel.printk' ]]; then
-    # IFS lacks spaces in this script, so split with awk instead of read.
+    # IFS lacks spaces in this script, so split with an explicit
+    # space/tab IFS instead of spawning awk once per field.
     local e1 e2 e3 e4 a1 a2 a3 a4 ne na
+    local -a efields=() afields=()
     ne=$(normalize_ws "$expected")
     na=$(normalize_ws "$actual")
-    e1=$(printf '%s' "$ne" | awk '{print $1}')
-    e2=$(printf '%s' "$ne" | awk '{print $2}')
-    e3=$(printf '%s' "$ne" | awk '{print $3}')
-    e4=$(printf '%s' "$ne" | awk '{print $4}')
-    a1=$(printf '%s' "$na" | awk '{print $1}')
-    a2=$(printf '%s' "$na" | awk '{print $2}')
-    a3=$(printf '%s' "$na" | awk '{print $3}')
-    a4=$(printf '%s' "$na" | awk '{print $4}')
+    IFS=$' \t' read -r -a efields <<<"$ne"
+    IFS=$' \t' read -r -a afields <<<"$na"
+    e1=${efields[0]:-}
+    e2=${efields[1]:-}
+    e3=${efields[2]:-}
+    e4=${efields[3]:-}
+    a1=${afields[0]:-}
+    a2=${afields[1]:-}
+    a3=${afields[2]:-}
+    a4=${afields[3]:-}
     [[ -n ${a1:-} && -n ${a2:-} && -n ${a3:-} && -n ${a4:-} ]] || return 1
     [[ "$a2" == "$e2" && "$a3" == "$e3" && "$a4" == "$e4" ]] || return 1
     [[ "$a1" =~ ^[0-9]+$ && "$e1" =~ ^[0-9]+$ ]] || return 1
