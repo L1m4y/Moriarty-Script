@@ -29,6 +29,14 @@
   manifest entry, so a failed temporary creation leaves no spurious entry.
 - Network audit joins multi-token `ss` process columns with spaces instead
   of newlines under the global IFS.
+- Restore stops socket units before their services, so a stopped service
+  cannot be reactivated on demand by its still-active socket.
+- `--check` takes a shared lock on the apply/restore lock file (best
+  effort) so a timer-driven check does not observe a half-applied state.
+- NetworkManager profile modification failures now record the native
+  `nmcli` error in the report instead of only a generic message.
+- Enabling the firewall also snapshots the UFW before/after rule files
+  when present.
 
 ### Documentation
 - Record sanitized real-system evidence (lint, full test suite, apply plus
@@ -37,6 +45,8 @@
   `docs/TESTING.md`.
 - Add `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` and issue/PR templates; pin
   the CI checkout action by commit SHA.
+- Add an Arch `PKGBUILD` (with a `--check-resolvers` systemd timer) under
+  `packaging/` and CI badges to the README.
 
 ## 2.6.0
 

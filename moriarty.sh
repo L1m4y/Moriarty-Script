@@ -181,6 +181,18 @@ hostpath() {
   printf '%s%s' "$ROOT_PREFIX" "$1"
 }
 
+# --check reads a tree that apply/restore may be rewriting; take the shared
+# counterpart of their exclusive lock so a timer-driven check never observes
+# a half-applied transition. Best effort: a missing lock file (nothing was
+# ever applied) or an acquisition timeout degrades to a warning.
+acquire_check_lock() {
+  local lock_file="${ROOT_PREFIX}${LOCK_FILE}" timeout=$1
+  [[ -e "$lock_file" && -r "$lock_file" ]] || return 0
+  exec 9<"$lock_file"
+  flock -s -w "$timeout" 9 2>/dev/null ||
+    warn 'could not acquire the shared Moriarty lock; --check will run without synchronization'
+}
+
 iwd_network_configuration_enabled() {
   local config
   config=$(hostpath /etc/iwd/main.conf)
@@ -285,6 +297,8 @@ backup_path() {
 
 write_file() {
   local destination=$1 directory temporary
+  [[ -z "${ROOT_PREFIX:-}" ]] ||
+    die 'refusing to write managed files while MORIARTY_ROOT is set; apply paths must never honor a test root'
   directory=$(dirname "$destination")
   if ((DRY_RUN)); then
     printf '  [dry-run] would replace %s\n' "$destination"
@@ -317,6 +331,8 @@ write_file() {
 
 remove_managed_path() {
   local path=$1
+  [[ -z "${ROOT_PREFIX:-}" ]] ||
+    die 'refusing to remove managed files while MORIARTY_ROOT is set; apply paths must never honor a test root'
   [[ -e "$path" || -L "$path" ]] || return 0
   backup_path "$path"
   if ((DRY_RUN)); then
@@ -968,7 +984,7 @@ capture_networkmanager_identity() {
 modify_networkmanager_profiles() {
   local file="$BACKUP_DIR/networkmanager-profiles.tsv"
   local uuid dns4_b64 ignore4_b64 dns6_b64 ignore6_b64 method4_b64 method6_b64 eap_b64
-  local dns4 ignore4 dns6 ignore6 method4 method6 eap type
+  local dns4 ignore4 dns6 ignore6 method4 method6 eap type nm_error
   report_section 'NetworkManager profiles'
   [[ -f "$file" ]] || return 0
   while IFS='|' read -r uuid dns4_b64 ignore4_b64 dns6_b64 ignore6_b64 \
@@ -999,14 +1015,16 @@ modify_networkmanager_profiles() {
         fi
         warn "clearing static DNS on profile $uuid because --force-profile-dns was used"
       fi
-      if ! nmcli connection modify "$uuid" \
-        ipv4.ignore-auto-dns yes ipv6.ignore-auto-dns yes; then
-        warn "could not set ignore-auto-dns on profile $uuid"
+      if ! nm_error=$(nmcli connection modify "$uuid" \
+        ipv4.ignore-auto-dns yes ipv6.ignore-auto-dns yes 2>&1); then
+        warn "could not set ignore-auto-dns on profile $uuid: $nm_error"
+        report_line 'warning' "nmcli set ignore-auto-dns on profile $uuid failed: $nm_error"
         continue
       fi
       if [[ "$method4" != 'manual' && "$method6" != 'manual' ]] || ((FORCE_PROFILE_DNS)); then
-        if ! nmcli connection modify "$uuid" ipv4.dns '' ipv6.dns ''; then
-          warn "could not clear per-profile DNS on $uuid"
+        if ! nm_error=$(nmcli connection modify "$uuid" ipv4.dns '' ipv6.dns '' 2>&1); then
+          warn "could not clear per-profile DNS on $uuid: $nm_error"
+          report_line 'warning' "nmcli clear per-profile DNS on $uuid failed: $nm_error"
         fi
       fi
     fi
@@ -1014,21 +1032,30 @@ modify_networkmanager_profiles() {
     if [[ -n "$type" ]] && ((FORCE_PROFILE_IDENTITY)) && ! ((SKIP_IDENTITY)); then
       case "$type" in
         802-3-ethernet)
-          nmcli connection modify "$uuid" ethernet.cloned-mac-address stable || true
+          if ! nm_error=$(nmcli connection modify "$uuid" ethernet.cloned-mac-address stable 2>&1); then
+            warn "could not set cloned MAC on profile $uuid: $nm_error"
+            report_line 'warning' "nmcli set cloned MAC on profile $uuid failed: $nm_error"
+          fi
           ;;
         802-11-wireless)
-          nmcli connection modify "$uuid" wifi.cloned-mac-address stable || true
+          if ! nm_error=$(nmcli connection modify "$uuid" wifi.cloned-mac-address stable 2>&1); then
+            warn "could not set cloned MAC on profile $uuid: $nm_error"
+            report_line 'warning' "nmcli set cloned MAC on profile $uuid failed: $nm_error"
+          fi
           ;;
       esac
       # shellcheck disable=SC2016
-      nmcli connection modify "$uuid" \
+      if ! nm_error=$(nmcli connection modify "$uuid" \
         connection.stable-id '${CONNECTION}/${BOOT}' \
         ipv4.dhcp-client-id stable \
         ipv4.dhcp-send-hostname no \
         ipv6.dhcp-send-hostname no \
         ipv6.dhcp-duid ll \
         ipv6.addr-gen-mode stable-privacy \
-        ipv6.ip6-privacy 2 || warn "could not force identity on profile $uuid"
+        ipv6.ip6-privacy 2 2>&1); then
+        warn "could not force identity on profile $uuid: $nm_error"
+        report_line 'warning' "nmcli force identity on profile $uuid failed: $nm_error"
+      fi
     fi
   done <"$file"
 }
@@ -1742,13 +1769,18 @@ dry_run_plan() {
 }
 
 run_check() {
-  local candidate performance path full cfg saved_report
+  local candidate performance path full cfg saved_report check_lock_timeout=30
   local -a paths=()
   if [[ -n ${MORIARTY_ROOT:-} ]]; then
     [[ -d "$MORIARTY_ROOT" ]] || die "MORIARTY_ROOT is not a directory: $MORIARTY_ROOT"
     ROOT_PREFIX=$(realpath -e -- "$MORIARTY_ROOT") || die 'cannot resolve MORIARTY_ROOT'
     [[ "$ROOT_PREFIX" == '/' ]] && ROOT_PREFIX=''
   fi
+  case "${MORIARTY_CHECK_LOCK_TIMEOUT:-30}" in
+    '' | *[!0-9]*) ;;
+    *) check_lock_timeout=$MORIARTY_CHECK_LOCK_TIMEOUT ;;
+  esac
+  acquire_check_lock "$check_lock_timeout"
   candidate=$(mktemp /tmp/moriarty-check-sysctl.XXXXXX)
   performance=$(mktemp /tmp/moriarty-check-performance.XXXXXX)
   REPORT_FILE=$(mktemp /tmp/moriarty-check-report.XXXXXX)

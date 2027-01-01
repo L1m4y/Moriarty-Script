@@ -119,6 +119,8 @@ if bash -c '
     restore_systemd_unit_allowed dnscrypt-proxy.service &&
     ! restore_systemd_unit_allowed sshd.service &&
     allowed_path /etc/resolv.conf &&
+    allowed_path /etc/ufw/before.rules &&
+    allowed_path /etc/ufw/after6.rules &&
     ! allowed_path /etc/ssh/sshd_config
 ' _ "$PROG_DIR"; then
   pass 'shared restore policy accepts managed values and rejects unknown values'
@@ -563,6 +565,61 @@ else
   cat "$WORK_DIR/dry-run-setters.out" >&2
 fi
 
+# Write helpers must refuse to run under a test root instead of ever
+# touching the real managed paths.
+if bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  ROOT_PREFIX=/isolated-root
+  write_file /etc/resolv.conf </dev/null
+' _ "$PROG_DIR" >"$WORK_DIR/write-root-guard.out" 2>&1; then
+  fail 'write_file refuses to run while MORIARTY_ROOT is set'
+else
+  if grep -Fq 'refusing to write managed files while MORIARTY_ROOT is set' \
+    "$WORK_DIR/write-root-guard.out"; then
+    pass 'write_file refuses to run while MORIARTY_ROOT is set'
+  else
+    fail 'write_file refuses to run while MORIARTY_ROOT is set'
+    cat "$WORK_DIR/write-root-guard.out" >&2
+  fi
+fi
+
+# nmcli failures must keep the native NetworkManager error in the report.
+nmcli_error_bin="$WORK_DIR/nmcli-error-bin"
+nmcli_error_backup="$WORK_DIR/nmcli-error-backup"
+mkdir -p "$nmcli_error_bin" "$nmcli_error_backup"
+cat >"$nmcli_error_bin/nmcli" <<'MOCK'
+#!/usr/bin/env bash
+if [[ "${1:-}" == connection && "${2:-}" == modify ]]; then
+  printf 'Error: profile is locked by another client\n' >&2
+  exit 4
+fi
+if [[ "${1:-}" == '-g' ]]; then
+  printf '802-3-ethernet\n'
+  exit 0
+fi
+exit 0
+MOCK
+chmod +x "$nmcli_error_bin/nmcli"
+printf '%s|||||||\n' '11111111-1111-1111-1111-111111111111' \
+  >"$nmcli_error_backup/networkmanager-profiles.tsv"
+: >"$nmcli_error_backup/report.txt"
+if PATH="$nmcli_error_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  BACKUP_DIR="$2"
+  REPORT_FILE="$2/report.txt"
+  modify_networkmanager_profiles
+' _ "$PROG_DIR" "$nmcli_error_backup" \
+  >/dev/null 2>&1 &&
+  grep -Fq 'Error: profile is locked by another client' \
+    "$nmcli_error_backup/report.txt"; then
+  pass 'nmcli modify failures record the native error in the report'
+else
+  fail 'nmcli modify failures record the native error in the report'
+  cat "$nmcli_error_backup/report.txt" >&2
+fi
+
 # Firewall preflight accepts an empty baseline but refuses externally-managed rules.
 firewall_bin="$WORK_DIR/firewall-preflight-bin"
 mkdir -p "$firewall_bin"
@@ -757,6 +814,45 @@ if UFw_RESTORE_LOG="$WORK_DIR/ufw-legacy.log" \
   pass 'legacy backups preserve UFW when the original firewall state is unknown'
 else
   fail 'legacy backups preserve UFW when the original firewall state is unknown'
+fi
+
+# Socket units must be stopped before their services during restore, or
+# systemd reactivates the service on socket traffic right after the stop.
+socket_order_dir="$WORK_DIR/socket-order-backup"
+socket_order_bin="$WORK_DIR/socket-order-bin"
+mkdir -p "$socket_order_dir" "$socket_order_bin"
+printf 'dnscrypt-proxy.service\tdisabled\tinactive\t\n' \
+  >"$socket_order_dir/systemd-units.tsv"
+printf 'dnscrypt-proxy.socket\tdisabled\tinactive\t\n' \
+  >>"$socket_order_dir/systemd-units.tsv"
+chmod 0600 "$socket_order_dir/systemd-units.tsv"
+cat >"$socket_order_bin/systemctl" <<'MOCK'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$SOCKET_ORDER_LOG"
+if [[ "${1:-}" == is-enabled ]]; then
+  printf 'disabled\n'
+  exit 0
+fi
+exit 0
+MOCK
+chmod +x "$socket_order_bin/systemctl"
+: >"$WORK_DIR/socket-order.log"
+if SOCKET_ORDER_LOG="$WORK_DIR/socket-order.log" BACKUP_DIR="$socket_order_dir" \
+  DRY_RUN=0 PATH="$socket_order_bin:$PATH" bash -c '
+    source "$1/lib/restore-policy.sh"
+    source "$1/lib/common.sh"
+    RED= GREEN= YELLOW= RESET= BOLD=
+    WARNINGS=0
+    restore_systemd_states
+  ' _ "$PROG_DIR" &&
+  socket_stop_line=$(grep -n 'stop dnscrypt-proxy.socket' "$WORK_DIR/socket-order.log" | head -n1 | cut -d: -f1) &&
+  service_stop_line=$(grep -n 'stop dnscrypt-proxy.service' "$WORK_DIR/socket-order.log" | head -n1 | cut -d: -f1) &&
+  [[ -n "$socket_stop_line" && -n "$service_stop_line" &&
+    "$socket_stop_line" -lt "$service_stop_line" ]]; then
+  pass 'restore stops a socket unit before its service'
+else
+  fail 'restore stops a socket unit before its service'
+  cat "$WORK_DIR/socket-order.log" >&2
 fi
 
 # Contradictory component flags are rejected before any change.
@@ -1156,6 +1252,7 @@ run_check_fixture() {
     FAKE_BBR_MODULE_PRESENT="${FAKE_BBR_MODULE_PRESENT-0}" \
     FAKE_UFW_ACTIVE="${FAKE_UFW_ACTIVE-0}" \
     FAKE_UFW_VERBOSE="${FAKE_UFW_VERBOSE-}" \
+    MORIARTY_CHECK_LOCK_TIMEOUT="${MORIARTY_CHECK_LOCK_TIMEOUT-30}" \
     bash "$PROG_DIR/moriarty.sh" --check --no-color "$@" >"$output" 2>&1 || rc=$?
   report_path=$(sed -n 's/^Full report saved to //p' "$output" | tail -n 1)
   [[ -z "$report_path" ]] || CHECK_REPORTS+=("$report_path")
@@ -1231,6 +1328,27 @@ else
   cat "$WORK_DIR/check-firewall-active-wrong.out" >&2
 fi
 unset FAKE_UFW_ACTIVE FAKE_UFW_VERBOSE
+
+# --check takes a shared lock so a timer-driven check cannot observe the
+# tree mid-apply; on timeout it warns and proceeds diagnostic-only.
+lock_check_root=$(clone_check_root)
+mkdir -p "$lock_check_root/run/lock"
+: >"$lock_check_root/run/lock/moriarty.lock"
+flock -x "$lock_check_root/run/lock/moriarty.lock" sleep 10 &
+lock_holder=$!
+sleep 1
+MORIARTY_CHECK_LOCK_TIMEOUT=1
+if run_check_fixture "$lock_check_root" "$WORK_DIR/check-lock-timeout.out" &&
+  grep -Fq 'could not acquire the shared Moriarty lock' \
+    "$WORK_DIR/check-lock-timeout.out"; then
+  pass 'check warns and proceeds when the shared lock is held by apply'
+else
+  fail 'check warns and proceeds when the shared lock is held by apply'
+  cat "$WORK_DIR/check-lock-timeout.out" >&2
+fi
+unset MORIARTY_CHECK_LOCK_TIMEOUT
+kill "$lock_holder" 2>/dev/null
+wait "$lock_holder" 2>/dev/null || true
 
 # The persistent report must use a fresh, private pathname and never follow
 # the historical predictable /tmp path if an unprivileged user planted a symlink.

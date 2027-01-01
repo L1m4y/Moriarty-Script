@@ -1,0 +1,44 @@
+# Maintainer: L1m4y <92685111+L1m4y@users.noreply.github.com>
+
+pkgname=moriarty-script
+pkgver=2.6.1
+pkgrel=1
+pkgdesc="One-run privacy/hardening profile for Arch Linux (kernel, DNS, NetworkManager identity)"
+arch=('any')
+url="https://github.com/L1m4y/Moriarty-Script"
+license=('GPL-3.0-or-later')
+depends=('bash' 'coreutils' 'gawk' 'grep' 'iproute2' 'networkmanager' 'sed' 'systemd' 'util-linux')
+optdepends=('bind: dig for resolver verification (installed on first apply by default)'
+            'chrony: --enable-chrony-nts time synchronization'
+            'dnscrypt-proxy: encrypted DNS (installed on first apply by default)'
+            'ufw: --enable-firewall inbound firewall profile'
+            'arch-audit: --audit-security Arch advisories')
+makedepends=('git')
+source=("git+https://github.com/L1m4y/Moriarty-Script.git#tag=v${pkgver}")
+sha256sums=('SKIP')
+
+package() {
+  cd "$srcdir/Moriarty-Script"
+
+  install -Dm755 moriarty.sh "$pkgdir/usr/share/moriarty/moriarty.sh"
+  install -Dm755 moriarty-restore.sh "$pkgdir/usr/share/moriarty/moriarty-restore.sh"
+  cp -a lib "$pkgdir/usr/share/moriarty/lib"
+
+  # Launchers must go through the real paths: the scripts locate lib/
+  # relative to their own location, which a /usr/bin symlink would break.
+  printf '%s\n' '#!/bin/sh' 'exec /usr/share/moriarty/moriarty.sh "$@"' \
+    >"$srcdir/moriarty"
+  printf '%s\n' '#!/bin/sh' 'exec /usr/share/moriarty/moriarty-restore.sh "$@"' \
+    >"$srcdir/moriarty-restore"
+  install -Dm755 "$srcdir/moriarty" "$pkgdir/usr/bin/moriarty"
+  install -Dm755 "$srcdir/moriarty-restore" "$pkgdir/usr/bin/moriarty-restore"
+
+  install -Dm644 packaging/systemd/moriarty-check-resolvers.service \
+    "$pkgdir/usr/lib/systemd/system/moriarty-check-resolvers.service"
+  install -Dm644 packaging/systemd/moriarty-check-resolvers.timer \
+    "$pkgdir/usr/lib/systemd/system/moriarty-check-resolvers.timer"
+
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  cp -a docs "$pkgdir/usr/share/doc/$pkgname/docs"
+}

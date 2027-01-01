@@ -1,0 +1,26 @@
+pkgbase = moriarty-script
+	pkgdesc = One-run privacy/hardening profile for Arch Linux (kernel, DNS, NetworkManager identity)
+	pkgver = 2.6.1
+	pkgrel = 1
+	url = https://github.com/L1m4y/Moriarty-Script
+	arch = any
+	license = GPL-3.0-or-later
+	makedepends = git
+	depends = bash
+	depends = coreutils
+	depends = gawk
+	depends = grep
+	depends = iproute2
+	depends = networkmanager
+	depends = sed
+	depends = systemd
+	depends = util-linux
+	optdepends = bind: dig for resolver verification (installed on first apply by default)
+	optdepends = chrony: --enable-chrony-nts time synchronization
+	optdepends = dnscrypt-proxy: encrypted DNS (installed on first apply by default)
+	optdepends = ufw: --enable-firewall inbound firewall profile
+	optdepends = arch-audit: --audit-security Arch advisories
+	source = git+https://github.com/L1m4y/Moriarty-Script.git#tag=v2.6.1
+	sha256sums = SKIP
+
+pkgname = moriarty-script

@@ -302,7 +302,7 @@ restore_sysctl_runtime() {
 
 restore_systemd_states() {
   local file="$BACKUP_DIR/systemd-units.tsv"
-  local unit enabled active fragment_b64 fragment_path current_enabled status=0
+  local unit enabled active fragment_b64 fragment_path current_enabled status=0 restore_pass
   [[ -f "$file" ]] || {
     warn 'No systemd service-state snapshot; service states cannot be restored exactly.'
     return 0
@@ -442,30 +442,40 @@ restore_systemd_states() {
     esac
   done <"$file"
 
-  while IFS=$'\t' read -r unit enabled active fragment_b64 || [[ -n "${unit:-}${enabled:-}${active:-}${fragment_b64:-}" ]]; do
-    [[ -n "$unit" ]] || continue
-    skip_ufw_service_restore "$unit" && continue
-    restore_systemd_unit_allowed "$unit" || continue
-    [[ "$enabled" == not-found || "$active" == not-found ]] && continue
-    case "$active" in
-      active)
-        case "$enabled" in
-          masked | masked-runtime) ;;
-          *) run systemctl start "$unit" || {
-            warn "could not start $unit"
-            status=1
-          } ;;
-        esac
-        ;;
-      inactive | failed | unknown | not-found | '') run systemctl stop "$unit" || {
-        warn "could not stop $unit"
-        status=1
-      } ;;
-      *)
-        warn "unrecognized active state '$active' for $unit; leaving it unchanged"
-        status=1
-        ;;
-    esac
-  done <"$file"
+  # Restore socket units before other units: stopping a socket also stops
+  # its service, while stopping the service first leaves the socket able
+  # to reactivate it on demand ("can still be activated by ..."). Starting
+  # the socket first is likewise the correct order for activation.
+  for restore_pass in socket other; do
+    while IFS=$'\t' read -r unit enabled active fragment_b64 || [[ -n "${unit:-}${enabled:-}${active:-}${fragment_b64:-}" ]]; do
+      [[ -n "$unit" ]] || continue
+      case "$unit" in
+        *.socket) [[ "$restore_pass" == socket ]] || continue ;;
+        *) [[ "$restore_pass" == other ]] || continue ;;
+      esac
+      skip_ufw_service_restore "$unit" && continue
+      restore_systemd_unit_allowed "$unit" || continue
+      [[ "$enabled" == not-found || "$active" == not-found ]] && continue
+      case "$active" in
+        active)
+          case "$enabled" in
+            masked | masked-runtime) ;;
+            *) run systemctl start "$unit" || {
+              warn "could not start $unit"
+              status=1
+            } ;;
+          esac
+          ;;
+        inactive | failed | unknown | not-found | '') run systemctl stop "$unit" || {
+          warn "could not stop $unit"
+          status=1
+        } ;;
+        *)
+          warn "unrecognized active state '$active' for $unit; leaving it unchanged"
+          status=1
+          ;;
+      esac
+    done <"$file"
+  done
   return "$status"
 }

@@ -76,7 +76,9 @@ allowed_path() {
       /etc/avahi/avahi-daemon.conf | \
       /etc/ufw/sysctl.conf | \
       /etc/chrony.conf | /etc/default/ufw | /etc/ufw/ufw.conf | \
-      /etc/ufw/user.rules | /etc/ufw/user6.rules)
+      /etc/ufw/user.rules | /etc/ufw/user6.rules | \
+      /etc/ufw/before.rules | /etc/ufw/after.rules | \
+      /etc/ufw/before6.rules | /etc/ufw/after6.rules)
       return 0
       ;;
     *) return 1 ;;

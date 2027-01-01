@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 # Opt-in authenticated time and firewall controls.
+#
+# Path discipline: reads performed for --check/preflight isolation resolve
+# through hostpath (MORIARTY_ROOT). Writes in configure_*/enable_* use the
+# real paths on purpose: apply never sets ROOT_PREFIX, and write_file
+# refuses to run while it is set.
 
 systemd_unit_enabled() {
   local state
@@ -209,7 +214,7 @@ build_ufw_defaults_candidate() {
 }
 
 enable_firewall_profile() {
-  local defaults_candidate status
+  local defaults_candidate status rules_file
   if ((FIREWALL_ALREADY_ACTIVE)); then
     ok 'existing UFW firewall left untouched'
     return 0
@@ -225,6 +230,11 @@ enable_firewall_profile() {
   backup_path /etc/ufw/ufw.conf
   backup_path /etc/ufw/user.rules
   backup_path /etc/ufw/user6.rules
+  for rules_file in \
+    /etc/ufw/before.rules /etc/ufw/after.rules \
+    /etc/ufw/before6.rules /etc/ufw/after6.rules; do
+    [[ -f "$rules_file" ]] && backup_path "$rules_file"
+  done
 
   ufw default deny incoming ||
     die 'could not set UFW default deny incoming policy'

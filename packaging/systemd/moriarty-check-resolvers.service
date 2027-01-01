@@ -1,0 +1,8 @@
+[Unit]
+Description=Moriarty pinnedresolver revalidation
+After=network-online.target dnscrypt-proxy.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/moriarty --check-resolvers
