@@ -979,7 +979,7 @@ capture_networkmanager_profiles() {
 }
 capture_networkmanager_identity() {
   local temporary listing uuid type field value
-  local -a fields=(
+  local -a base_fields=(
     connection.stable-id
     ipv4.dhcp-client-id
     ipv4.dhcp-send-hostname
@@ -988,6 +988,7 @@ capture_networkmanager_identity() {
     ipv6.addr-gen-mode
     ipv6.ip6-privacy
   )
+  local -a fields=()
   temporary=$(mktemp "$BACKUP_DIR/.networkmanager-identity.XXXXXX") ||
     die 'cannot create temporary NetworkManager identity snapshot'
   register_temp "$temporary"
@@ -1002,6 +1003,7 @@ capture_networkmanager_identity() {
   while IFS=: read -r uuid type; do
     [[ "$type" == '802-3-ethernet' || "$type" == '802-11-wireless' ]] || continue
     [[ "$uuid" =~ ^[0-9a-fA-F-]{36}$ ]] || continue
+    fields=("${base_fields[@]}")
     case "$type" in
       802-3-ethernet) fields+=(ethernet.cloned-mac-address) ;;
       802-11-wireless) fields+=(wifi.cloned-mac-address) ;;
@@ -1010,15 +1012,6 @@ capture_networkmanager_identity() {
       value=$(nm_value "$uuid" "$field")
       printf '%s|%s|%s\n' "$uuid" "$field" "$(b64 "$value")" >>"$temporary"
     done
-    fields=(
-      connection.stable-id
-      ipv4.dhcp-client-id
-      ipv4.dhcp-send-hostname
-      ipv6.dhcp-send-hostname
-      ipv6.dhcp-duid
-      ipv6.addr-gen-mode
-      ipv6.ip6-privacy
-    )
   done <<<"$listing"
   mv -fT -- "$temporary" "$BACKUP_DIR/networkmanager-identity.tsv" ||
     die 'cannot publish complete NetworkManager identity snapshot'
