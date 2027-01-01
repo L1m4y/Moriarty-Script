@@ -1334,7 +1334,7 @@ unset FAKE_UFW_ACTIVE FAKE_UFW_VERBOSE
 lock_check_root=$(clone_check_root)
 mkdir -p "$lock_check_root/run/lock"
 : >"$lock_check_root/run/lock/moriarty.lock"
-flock -x "$lock_check_root/run/lock/moriarty.lock" sleep 10 &
+setsid flock -x "$lock_check_root/run/lock/moriarty.lock" sleep 10 &
 lock_holder=$!
 sleep 1
 MORIARTY_CHECK_LOCK_TIMEOUT=1
@@ -1347,7 +1347,7 @@ else
   cat "$WORK_DIR/check-lock-timeout.out" >&2
 fi
 unset MORIARTY_CHECK_LOCK_TIMEOUT
-kill "$lock_holder" 2>/dev/null
+kill -- -"$lock_holder" 2>/dev/null
 wait "$lock_holder" 2>/dev/null || true
 
 # The persistent report must use a fresh, private pathname and never follow
@@ -2479,6 +2479,27 @@ else
   fail 'restore does not start an already-active masked unit before re-masking'
   cat "$WORK_DIR/restore-masked-active-running.out" >&2
 fi
+
+# A dry-run restore reads the same manifest/snapshots an apply may still be
+# writing, so it takes the shared lock and warns instead of validating a
+# half-written backup when the lock cannot be acquired in time.
+mkdir -p "$restore_root/run/lock"
+: >"$restore_root/run/lock/moriarty.lock"
+setsid flock -x "$restore_root/run/lock/moriarty.lock" sleep 10 &
+lock_holder=$!
+sleep 1
+if MORIARTY_LOCK_TIMEOUT=1 MORIARTY_ROOT="$restore_root" \
+  "$PROG_DIR/moriarty-restore.sh" --dry-run "$restore_backup" \
+  >"$WORK_DIR/restore-dry-lock.out" 2>&1 &&
+  grep -Fq 'could not acquire the shared Moriarty lock' \
+    "$WORK_DIR/restore-dry-lock.out"; then
+  pass 'restore dry-run warns when the shared lock is held by apply'
+else
+  fail 'restore dry-run warns when the shared lock is held by apply'
+  cat "$WORK_DIR/restore-dry-lock.out" >&2
+fi
+kill -- -"$lock_holder" 2>/dev/null
+wait "$lock_holder" 2>/dev/null || true
 
 linked_unit_path="$WORK_DIR/linked-dnscrypt-proxy.socket"
 printf '[Unit]\nDescription=Linked test unit\n' >"$linked_unit_path"

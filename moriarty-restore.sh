@@ -146,7 +146,7 @@ main() {
   local -a entries=()
   local -A seen_paths=()
   local action path checksum extra relative saved parent parent_real
-  local entries_file state_file state_mode target temporary lock_file backup_parent encoded_link
+  local entries_file state_file state_mode target temporary lock_file backup_parent encoded_link lock_timeout
 
   while (($#)); do
     case "$1" in
@@ -201,7 +201,8 @@ main() {
 
   # Acquire the shared apply/restore lock before reading any backup metadata.
   # This prevents observing a manifest or snapshot while the apply transaction
-  # is still creating or updating it.
+  # is still creating or updating it. Dry-runs take the shared counterpart
+  # (best effort) so validation cannot read a half-written manifest either.
   if ((DRY_RUN == 0)); then
     ((EUID == 0)) || die "run as root: sudo ./$PROG ${BACKUP_DIR:-}"
     lock_file="${ROOT_PREFIX}${LOCK_FILE}"
@@ -209,6 +210,17 @@ main() {
     exec 9>"$lock_file" ||
       die 'cannot open the Moriarty lock file'
     flock -n 9 || die 'another Moriarty process (apply or restore) is already running'
+  else
+    lock_file="${ROOT_PREFIX}${LOCK_FILE}"
+    if [[ -e "$lock_file" && -r "$lock_file" ]]; then
+      lock_timeout=${MORIARTY_LOCK_TIMEOUT:-30}
+      case "$lock_timeout" in
+        '' | *[!0-9]*) lock_timeout=30 ;;
+      esac
+      exec 9<"$lock_file"
+      flock -s -w "$lock_timeout" 9 2>/dev/null ||
+        warn 'could not acquire the shared Moriarty lock; dry-run will run without synchronization'
+    fi
   fi
 
   if [[ -z "$BACKUP_DIR" ]]; then
