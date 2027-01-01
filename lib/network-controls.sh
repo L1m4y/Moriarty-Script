@@ -117,7 +117,7 @@ preflight_firewall_ssh() {
   ((ssh_detected)) || return 0
 
   [[ -n ${SSH_CONNECTION:-} ]] ||
-    die 'an SSH server is active but SSH_CONNECTION is unavailable; refusing to risk a remote lockout. Preserve SSH_CONNECTION through sudo or run locally.'
+    die 'an SSH server is active but SSH_CONNECTION is unavailable; refusing to risk a remote lockout. If you are connected remotely, preserve SSH_CONNECTION through sudo; if you are on a local console, temporarily stop sshd.service/sshd.socket and re-run.'
   local IFS=' '
   read -r SSH_PEER client_port server_ip server_port _ <<<"$SSH_CONNECTION"
   [[ -n "$SSH_PEER" && "$SSH_PEER" =~ ^[0-9A-Fa-f:.]+$ ]] ||

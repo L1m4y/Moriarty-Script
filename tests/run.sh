@@ -712,15 +712,22 @@ cat >"$ssh_bin/ss" <<'MOCK'
 exit 0
 MOCK
 chmod +x "$ssh_bin/"*
-if PATH="$ssh_bin:$PATH" assert_exit 1 bash -c '
+if PATH="$ssh_bin:$PATH" bash -c '
   source "$1/moriarty.sh"
   trap - EXIT
   SSH_CONNECTION=""
   preflight_firewall_ssh
-' _ "$PROG_DIR"; then
+' _ "$PROG_DIR" >"$WORK_DIR/ssh-preflight.out" 2>&1; then
+  fail 'SSH preflight refuses a remote firewall without SSH_CONNECTION'
+elif grep -Fq 'refusing to risk a remote lockout' "$WORK_DIR/ssh-preflight.out" &&
+  grep -Fq 'connected remotely, preserve SSH_CONNECTION through sudo' \
+    "$WORK_DIR/ssh-preflight.out" &&
+  grep -Fq 'on a local console, temporarily stop sshd.service/sshd.socket' \
+    "$WORK_DIR/ssh-preflight.out"; then
   pass 'SSH preflight refuses a remote firewall without SSH_CONNECTION'
 else
   fail 'SSH preflight refuses a remote firewall without SSH_CONNECTION'
+  cat "$WORK_DIR/ssh-preflight.out" >&2
 fi
 if PATH="$ssh_bin:$PATH" bash -c '
   source "$1/moriarty.sh"
