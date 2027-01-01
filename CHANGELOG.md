@@ -39,6 +39,8 @@
 - Pending `kernel.unprivileged_bpf_disabled=2` reports now name the exact
   drop-in files pinning `1` and note that a reboot alone will not clear
   the state while they remain.
+- The SSH firewall preflight accepts IPv6 link-local peers with a zone
+  identifier (for example `fe80::1%eth0`) in `SSH_CONNECTION`.
 - `kernel.printk` verification no longer spawns `awk` per field.
 - Restore stops socket units before their services, so a stopped service
   cannot be reactivated on demand by its still-active socket.

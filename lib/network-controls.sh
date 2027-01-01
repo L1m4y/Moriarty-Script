@@ -120,7 +120,7 @@ preflight_firewall_ssh() {
     die 'an SSH server is active but SSH_CONNECTION is unavailable; refusing to risk a remote lockout. If you are connected remotely, preserve SSH_CONNECTION through sudo; if you are on a local console, temporarily stop sshd.service/sshd.socket and re-run.'
   local IFS=' '
   read -r SSH_PEER client_port server_ip server_port _ <<<"$SSH_CONNECTION"
-  [[ -n "$SSH_PEER" && "$SSH_PEER" =~ ^[0-9A-Fa-f:.]+$ ]] ||
+  [[ -n "$SSH_PEER" && "$SSH_PEER" =~ ^[0-9A-Fa-f:.]+(%[A-Za-z0-9_.-]+)?$ ]] ||
     die 'SSH_CONNECTION contains an invalid client address; refusing to add an unsafe firewall exception'
   [[ "${server_port:-}" =~ ^[0-9]{1,5}$ ]] ||
     die 'SSH_CONNECTION contains an invalid server port; refusing to enable the firewall'

@@ -768,6 +768,17 @@ if PATH="$ssh_bin:$PATH" bash -c '
 else
   fail 'SSH preflight scopes its exception to the current peer and server port'
 fi
+if PATH="$ssh_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  SSH_CONNECTION="fe80::1%eth0 53000 fe80::2%eth0 2222"
+  preflight_firewall_ssh
+  [[ "$SSH_PEER" == fe80::1%eth0 && "$SSH_PORT" == 2222 ]]
+' _ "$PROG_DIR"; then
+  pass 'SSH preflight accepts an IPv6 link-local peer with a zone identifier'
+else
+  fail 'SSH preflight accepts an IPv6 link-local peer with a zone identifier'
+fi
 
 # Restore helper removes UFW rules only when the saved service state was inactive.
 ufw_restore_bin="$WORK_DIR/ufw-restore-bin"
