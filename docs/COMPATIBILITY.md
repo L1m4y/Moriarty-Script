@@ -41,3 +41,12 @@
   networks with corporate or 802.1X resolvers.
 - DNS bootstrapping uses plain DNS. User DNS queries use the configured encrypted
   servers.
+- Cold-start clock skew: the resolver metadata check, dnscrypt-proxy's DoH
+  certificate validation, the signed resolver-list freshness window and
+  Chrony's NTS-KE certificate validation all depend on the wall clock. With
+  an RTC that is badly wrong at first boot (for example a dead CMOS battery),
+  the first apply or `--enable-chrony-nts` run can fail closed; set the
+  correct date and time from the local console before running Moriarty.
+  Local validation stays delegated to the upstream resolvers
+  (`DNSSEC=no` in `systemd-resolved`), as documented in
+  [THREAT-MODEL.md](THREAT-MODEL.md).
