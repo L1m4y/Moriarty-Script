@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.6.1
+
+### Fixed
+- `verify_dns` now splits space-separated `resolvectl dns` output correctly.
+  With the global newline/tab IFS, multiple servers on one line were joined
+  into a single token, causing false foreign-DNS mismatches and hiding real
+  foreign servers listed after a loopback. Wrapped continuation lines are
+  checked too.
+- `--check` now distinguishes sysctl keys that exist but cannot be read
+  without root (`0600` entries under `/proc/sys`) from keys genuinely absent
+  from the kernel, instead of reporting both as unsupported.
+- Confirmation prompts trim whitespace around the typed answer and treat
+  EOF as declining, instead of aborting on answers such as `y `.
+
+### Documentation
+- Record sanitized real-system evidence (lint, full test suite, apply plus
+  reboot persistence and per-boot identity rotation on an Arch variant over
+  wired Ethernet) under `docs/evidence/`, and mark I6/I12 accordingly in
+  `docs/TESTING.md`.
+- Add `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` and issue/PR templates; pin
+  the CI checkout action by commit SHA.
+
 ## 2.6.0
 
 ### Added

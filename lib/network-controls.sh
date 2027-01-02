@@ -125,7 +125,8 @@ preflight_firewall_ssh() {
 }
 
 build_chrony_candidate() {
-  local output=$1 source=${2:-/etc/chrony.conf}
+  local output=$1 source=${2:-}
+  [[ -n "$source" ]] || source=$(hostpath /etc/chrony.conf)
   [[ -f "$source" && ! -L "$source" ]] ||
     die '/etc/chrony.conf is missing, not a regular file or is a symlink; refusing to replace it'
   awk '
@@ -181,7 +182,8 @@ configure_chrony_nts() {
 }
 
 build_ufw_defaults_candidate() {
-  local output=$1 source=${2:-/etc/default/ufw}
+  local output=$1 source=${2:-}
+  [[ -n "$source" ]] || source=$(hostpath /etc/default/ufw)
   if [[ -L "$source" || (-e "$source" && ! -f "$source") ]]; then
     die '/etc/default/ufw is not a regular file; refusing to replace it'
   fi
@@ -248,20 +250,21 @@ enable_firewall_profile() {
     die 'UFW does not report an active ruleset after enabling'
   grep -Eq 'Default:[[:space:]]+deny \(incoming\), allow \(outgoing\), deny \(routed\)' <<<"$status" ||
     die 'UFW active policies do not match the requested conservative profile'
-  grep -Eq '^[[:space:]]*IPV6=yes([[:space:]]*(#.*)?)?$' /etc/default/ufw ||
+  grep -Eq '^[[:space:]]*IPV6=yes([[:space:]]*(#.*)?)?$' "$(hostpath /etc/default/ufw)" ||
     die 'UFW IPv6 support is not enabled in /etc/default/ufw'
   ok 'UFW enabled: deny incoming, allow outgoing, deny routed; IPv4 and IPv6 enabled'
 }
 
 verify_chrony_nts() {
-  local authdata
+  local authdata config
+  config=$(hostpath /etc/chrony.conf)
   report_section 'Chrony NTS'
   if ! systemctl is-active --quiet chronyd.service; then
     record_status 'mismatch' 'chronyd.service is not active'
     return 0
   fi
-  if ! grep -Fq 'authselectmode require' /etc/chrony.conf ||
-    ! grep -Fq 'server time.cloudflare.com iburst nts' /etc/chrony.conf; then
+  if ! grep -Fq 'authselectmode require' "$config" ||
+    ! grep -Fq 'server time.cloudflare.com iburst nts' "$config"; then
     record_status 'mismatch' '/etc/chrony.conf is missing the managed NTS-only policy'
     return 0
   fi
@@ -300,7 +303,7 @@ verify_firewall_profile() {
   fi
   if grep -Eq '^Status:[[:space:]]+active([[:space:]]|$)' <<<"$status" &&
     grep -Eq 'Default:[[:space:]]+deny \(incoming\), allow \(outgoing\), deny \(routed\)' <<<"$status" &&
-    grep -Eq '^[[:space:]]*IPV6=yes([[:space:]]*(#.*)?)?$' /etc/default/ufw; then
+    grep -Eq '^[[:space:]]*IPV6=yes([[:space:]]*(#.*)?)?$' "$(hostpath /etc/default/ufw)"; then
     report_line 'applied' 'UFW is active with the requested IPv4/IPv6 default policies'
   else
     record_status 'mismatch' 'UFW state, policies or IPv6 defaults do not match the managed profile'

@@ -463,6 +463,76 @@ else
   fail 'UFW defaults candidate rejects duplicate IPV6 settings'
 fi
 
+# The builders' default sources must honor MORIARTY_ROOT via hostpath, or
+# their preflight logic cannot be exercised against an isolated root.
+chrony_isolated_root="$WORK_DIR/chrony-isolated-root"
+mkdir -p "$chrony_isolated_root/etc"
+cat >"$chrony_isolated_root/etc/chrony.conf" <<'CHRONY'
+pool fixture-isolated.example iburst
+CHRONY
+if PATH="$chrony_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  ROOT_PREFIX="$2"
+  build_chrony_candidate "$3"
+' _ "$PROG_DIR" "$chrony_isolated_root" "$chrony_one" &&
+  grep -q '^pool fixture-isolated.example iburst$' "$chrony_one"; then
+  pass 'Chrony candidate builder reads its default source through MORIARTY_ROOT'
+else
+  fail 'Chrony candidate builder reads its default source through MORIARTY_ROOT'
+fi
+
+ufw_isolated_root="$WORK_DIR/ufw-isolated-root"
+mkdir -p "$ufw_isolated_root/etc/default"
+cat >"$ufw_isolated_root/etc/default/ufw" <<'UFW'
+IPV6=no
+DEFAULT_INPUT_POLICY="DROP"
+UFW
+if bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  ROOT_PREFIX="$2"
+  build_ufw_defaults_candidate "$3"
+' _ "$PROG_DIR" "$ufw_isolated_root" "$ufw_candidate" &&
+  grep -q '^IPV6=yes$' "$ufw_candidate" &&
+  grep -q '^DEFAULT_INPUT_POLICY="DROP"$' "$ufw_candidate"; then
+  pass 'UFW defaults builder reads its default source through MORIARTY_ROOT'
+else
+  fail 'UFW defaults builder reads its default source through MORIARTY_ROOT'
+fi
+
+# Chrony NTS verification in --check mode must read the managed config from
+# the isolated root, not from the host /etc.
+chrony_verify_bin="$WORK_DIR/chrony-verify-bin"
+chrony_verify_root="$WORK_DIR/chrony-verify-root"
+mkdir -p "$chrony_verify_bin" "$chrony_verify_root/etc"
+cat >"$chrony_verify_bin/systemctl" <<'MOCK'
+#!/usr/bin/env bash
+[[ "$*" == 'is-active --quiet chronyd.service' ]] && exit 0
+exit 3
+MOCK
+cat >"$chrony_verify_bin/chronyc" <<'MOCK'
+#!/usr/bin/env bash
+printf '%s\n' 'hdr1' 'hdr2' 'x NTS 1234 1 32 0.001 0.000'
+MOCK
+chmod +x "$chrony_verify_bin/systemctl" "$chrony_verify_bin/chronyc"
+cat >"$chrony_verify_root/etc/chrony.conf" <<'CHRONY'
+authselectmode require
+server time.cloudflare.com iburst nts
+CHRONY
+if PATH="$chrony_verify_bin:$PATH" bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  ROOT_PREFIX="$2"
+  REPORT_FILE="$3"
+  verify_chrony_nts
+' _ "$PROG_DIR" "$chrony_verify_root" "$WORK_DIR/chrony-verify-report.txt" &&
+  grep -q 'chronyd.service is active with authselectmode require' "$WORK_DIR/chrony-verify-report.txt"; then
+  pass 'Chrony NTS verification reads its config through MORIARTY_ROOT'
+else
+  fail 'Chrony NTS verification reads its config through MORIARTY_ROOT'
+fi
+
 # Firewall preflight accepts an empty baseline but refuses externally-managed rules.
 firewall_bin="$WORK_DIR/firewall-preflight-bin"
 mkdir -p "$firewall_bin"
