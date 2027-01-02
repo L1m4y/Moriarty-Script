@@ -1544,6 +1544,7 @@ verify_avahi() {
     sec == "publish" && $0 ~ /^[[:space:]]*disable-publishing[[:space:]]*=/ {
       line = $0
       sub(/^[^=]*=/, "", line)
+      sub(/#.*$/, "", line)
       gsub(/[[:space:]]/, "", line)
       value = tolower(line)
     }

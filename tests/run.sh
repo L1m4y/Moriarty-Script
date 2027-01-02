@@ -1638,6 +1638,16 @@ else
   fail 'check fails when Avahi publishing is enabled'
 fi
 
+avahi_comment_root=$(clone_check_root)
+printf '[publish]\ndisable-publishing=yes # managed by Moriarty\n' \
+  >"$avahi_comment_root/etc/avahi/avahi-daemon.conf"
+if run_check_fixture "$avahi_comment_root" "$WORK_DIR/check-avahi-comment.out"; then
+  pass 'check ignores inline comments in Avahi publishing setting'
+else
+  fail 'check ignores inline comments in Avahi publishing setting'
+  cat "$WORK_DIR/check-avahi-comment.out" >&2
+fi
+
 ufw_root=$(clone_check_root)
 sed -i 's|^net/ipv4/conf/all/rp_filter=2$|net/ipv4/conf/all/rp_filter=1|' "$ufw_root/etc/ufw/sysctl.conf"
 if ! run_check_fixture "$ufw_root" "$WORK_DIR/check-ufw.out" &&

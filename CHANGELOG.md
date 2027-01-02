@@ -16,6 +16,8 @@
   from `resolvectl dns` output.
 - `resolv.conf` verification tolerates a trailing inline comment on the
   loopback nameserver line.
+- Avahi verification tolerates trailing inline comments on the
+  `disable-publishing` value.
 
 ## 2.6.1
 
