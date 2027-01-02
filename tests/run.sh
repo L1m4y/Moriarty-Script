@@ -1375,6 +1375,33 @@ else
 fi
 unset FAKE_UFW_ACTIVE FAKE_UFW_VERBOSE
 
+# Without the ufw command, firewall verification reports missing rather
+# than an unreadable status captured from a command-not-found failure.
+firewall_missing_bin="$WORK_DIR/firewall-missing-bin"
+firewall_missing_report="$WORK_DIR/firewall-missing-report.txt"
+mkdir -p "$firewall_missing_bin"
+: >"$firewall_missing_report"
+if bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  CHECK_ONLY=1
+  FIREWALL_ALREADY_ACTIVE=0
+  REPORT_FILE="$2"
+  PATH="$3"
+  verify_firewall_profile
+' _ "$PROG_DIR" "$firewall_missing_report" "$firewall_missing_bin" \
+  >"$WORK_DIR/firewall-missing.out" 2>&1 &&
+  grep -Fq '[missing] ufw command is not installed' \
+    "$firewall_missing_report" &&
+  grep -Fq 'ufw command is not installed' "$WORK_DIR/firewall-missing.out" &&
+  ! grep -Fq 'cannot read UFW status' "$WORK_DIR/firewall-missing.out"; then
+  pass 'firewall verification reports missing when ufw is not installed'
+else
+  fail 'firewall verification reports missing when ufw is not installed'
+  cat "$WORK_DIR/firewall-missing.out" >&2
+  cat "$firewall_missing_report" >&2
+fi
+
 # --check takes a shared lock so a timer-driven check cannot observe the
 # tree mid-apply; on timeout it warns and proceeds diagnostic-only.
 lock_check_root=$(clone_check_root)

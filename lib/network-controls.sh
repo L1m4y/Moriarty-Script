@@ -303,6 +303,10 @@ detect_existing_ufw() {
 verify_firewall_profile() {
   local status
   report_section 'UFW firewall'
+  if ! command -v ufw >/dev/null 2>&1; then
+    record_status 'missing' 'ufw command is not installed'
+    return 0
+  fi
   if ((FIREWALL_ALREADY_ACTIVE && CHECK_ONLY == 0)); then
     report_line 'info' 'UFW was already active and was not modified'
     return 0
