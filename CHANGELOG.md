@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.6.2
+
+### Fixed
+- DNS verification reports a missing `dig` command as missing instead of
+  two misleading query-failure mismatches.
+- The SSH firewall preflight strips IPv6 zone identifiers from the peer
+  before handing it to UFW, whose address validator rejects scoped
+  addresses such as `fe80::1%eth0`.
+
+### Documentation
+- Microcode early-loading guidance is generator-agnostic (mkinitcpio,
+  dracut and UKI boot images) in the security audit and usage docs.
+
 ## 2.6.1
 
 ### Fixed

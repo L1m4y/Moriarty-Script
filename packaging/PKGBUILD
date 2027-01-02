@@ -1,7 +1,7 @@
 # Maintainer: L1m4y <92685111+L1m4y@users.noreply.github.com>
 
 pkgname=moriarty-script
-pkgver=2.6.1
+pkgver=2.6.2
 pkgrel=1
 pkgdesc="One-run privacy/hardening profile for Arch Linux (kernel, DNS, NetworkManager identity)"
 arch=('any')
