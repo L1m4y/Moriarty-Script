@@ -122,6 +122,10 @@ preflight_firewall_ssh() {
   read -r SSH_PEER client_port server_ip server_port _ <<<"$SSH_CONNECTION"
   [[ -n "$SSH_PEER" && "$SSH_PEER" =~ ^[0-9A-Fa-f:.]+(%[A-Za-z0-9_.-]+)?$ ]] ||
     die 'SSH_CONNECTION contains an invalid client address; refusing to add an unsafe firewall exception'
+  # UFW rejects scoped addresses (its validator passes the address to
+  # inet_pton, which does not accept a %zone suffix), so hand it the bare
+  # link-local address; it is only reachable on the local link anyway.
+  SSH_PEER=${SSH_PEER%%\%*}
   [[ "${server_port:-}" =~ ^[0-9]{1,5}$ ]] ||
     die 'SSH_CONNECTION contains an invalid server port; refusing to enable the firewall'
   ((10#$server_port >= 1 && 10#$server_port <= 65535)) ||
