@@ -1383,15 +1383,19 @@ verify_dns() {
   else
     record_status 'mismatch' 'dnscrypt-proxy.service is not active'
   fi
-  if dnscrypt_query_ok; then
-    report_line 'applied' 'direct DNSCrypt query succeeded'
+  if ! command -v dig >/dev/null 2>&1; then
+    record_status 'missing' 'dig command is not installed (bind package)'
   else
-    record_status 'mismatch' 'direct DNSCrypt query failed after retries'
-  fi
-  if dig example.com +time=3 +tries=1 +short 2>/dev/null | grep -q .; then
-    report_line 'applied' 'system resolver query succeeded'
-  else
-    record_status 'mismatch' 'system resolver query failed'
+    if dnscrypt_query_ok; then
+      report_line 'applied' 'direct DNSCrypt query succeeded'
+    else
+      record_status 'mismatch' 'direct DNSCrypt query failed after retries'
+    fi
+    if dig example.com +time=3 +tries=1 +short 2>/dev/null | grep -q .; then
+      report_line 'applied' 'system resolver query succeeded'
+    else
+      record_status 'mismatch' 'system resolver query failed'
+    fi
   fi
   if getent ahosts example.com >/dev/null 2>&1; then
     report_line 'applied' 'NSS/getent resolution succeeded'

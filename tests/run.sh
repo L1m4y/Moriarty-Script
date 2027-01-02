@@ -1402,6 +1402,44 @@ else
   cat "$firewall_missing_report" >&2
 fi
 
+# Without dig, DNS verification reports the missing command instead of
+# treating both dig-backed probes as query failures.
+dig_missing_bin="$WORK_DIR/dig-missing-bin"
+dig_missing_root="$WORK_DIR/dig-missing-root"
+mkdir -p "$dig_missing_bin" "$dig_missing_root/etc"
+printf 'nameserver 127.0.0.1\n' >"$dig_missing_root/etc/resolv.conf"
+ln -s /usr/bin/grep "$dig_missing_bin/grep"
+cat >"$dig_missing_bin/systemctl" <<'MOCK'
+#!/bin/bash
+exit 0
+MOCK
+cat >"$dig_missing_bin/getent" <<'MOCK'
+#!/bin/bash
+exit 0
+MOCK
+chmod +x "$dig_missing_bin/systemctl" "$dig_missing_bin/getent"
+: >"$WORK_DIR/dig-missing-report.txt"
+if bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  CHECK_ONLY=1
+  ROOT_PREFIX="$2"
+  REPORT_FILE="$3"
+  PATH="$4"
+  verify_dns
+' _ "$PROG_DIR" "$dig_missing_root" "$WORK_DIR/dig-missing-report.txt" \
+  "$dig_missing_bin" >"$WORK_DIR/dig-missing.out" 2>&1 &&
+  grep -Fq '[missing] dig command is not installed (bind package)' \
+    "$WORK_DIR/dig-missing-report.txt" &&
+  ! grep -Fq 'direct DNSCrypt query failed after retries' \
+    "$WORK_DIR/dig-missing-report.txt"; then
+  pass 'DNS verification reports missing when dig is not installed'
+else
+  fail 'DNS verification reports missing when dig is not installed'
+  cat "$WORK_DIR/dig-missing-report.txt" >&2
+  cat "$WORK_DIR/dig-missing.out" >&2
+fi
+
 # --check takes a shared lock so a timer-driven check cannot observe the
 # tree mid-apply; on timeout it warns and proceeds diagnostic-only.
 lock_check_root=$(clone_check_root)
