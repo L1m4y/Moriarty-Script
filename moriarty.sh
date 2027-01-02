@@ -1374,7 +1374,7 @@ verify_dns() {
   local line token resolv
   resolv=$(hostpath /etc/resolv.conf)
   report_section 'DNS'
-  if ! grep -Eq '^[[:space:]]*nameserver[[:space:]]+127\.0\.0\.1$' "$resolv" 2>/dev/null; then
+  if ! grep -Eq '^[[:space:]]*nameserver[[:space:]]+127\.0\.0\.1[[:space:]]*([#;].*)?$' "$resolv" 2>/dev/null; then
     record_status 'mismatch' '/etc/resolv.conf does not point to 127.0.0.1'
   else
     report_line 'applied' '/etc/resolv.conf points to 127.0.0.1'

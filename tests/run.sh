@@ -1585,6 +1585,17 @@ if ! run_check_fixture "$resolv_root" "$WORK_DIR/check-resolv.out" &&
   pass 'check fails on a foreign resolv.conf'
 else
   fail 'check fails on a foreign resolv.conf'
+  cat "$WORK_DIR/check-resolv.out" >&2
+fi
+
+resolv_comment_root=$(clone_check_root)
+printf 'nameserver 127.0.0.1 # managed by Moriarty\n' \
+  >"$resolv_comment_root/etc/resolv.conf"
+if run_check_fixture "$resolv_comment_root" "$WORK_DIR/check-resolv-comment.out"; then
+  pass 'check accepts an inline comment in resolv.conf'
+else
+  fail 'check accepts an inline comment in resolv.conf'
+  cat "$WORK_DIR/check-resolv-comment.out" >&2
 fi
 
 if ! FAKE_NM_MODE='default' run_check_fixture "$check_root" "$WORK_DIR/check-dnsmode.out" &&

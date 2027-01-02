@@ -14,6 +14,8 @@
   dracut and UKI boot images) in the security audit and usage docs.
 - Loopback DNS verification ignores zone identifiers on loopback tokens
   from `resolvectl dns` output.
+- `resolv.conf` verification tolerates a trailing inline comment on the
+  loopback nameserver line.
 
 ## 2.6.1
 
