@@ -1366,6 +1366,7 @@ dns_is_loopback() {
   value=${value%:53}
   value=${value#[}
   value=${value%]}
+  value=${value%%\%*}
   [[ "$value" == '127.0.0.1' || "$value" == '::1' ]]
 }
 

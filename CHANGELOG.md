@@ -12,6 +12,8 @@
 ### Documentation
 - Microcode early-loading guidance is generator-agnostic (mkinitcpio,
   dracut and UKI boot images) in the security audit and usage docs.
+- Loopback DNS verification ignores zone identifiers on loopback tokens
+  from `resolvectl dns` output.
 
 ## 2.6.1
 

@@ -648,6 +648,22 @@ else
   printf '%s\n' "$bpf_summary" >&2
 fi
 
+# Loopback DNS tokens may carry a zone identifier or port/bracket dressing
+# from resolvectl output; only the bare address decides.
+if bash -c '
+  source "$1/moriarty.sh"
+  trap - EXIT
+  dns_is_loopback "::1%lo" &&
+    dns_is_loopback "[::1%lo]:53" &&
+    dns_is_loopback "127.0.0.1" &&
+    ! dns_is_loopback "fe80::1%eth0" &&
+    ! dns_is_loopback "fe80::1"
+' _ "$PROG_DIR"; then
+  pass 'loopback DNS check ignores zone identifiers'
+else
+  fail 'loopback DNS check ignores zone identifiers'
+fi
+
 # Firewall preflight accepts an empty baseline but refuses externally-managed rules.
 firewall_bin="$WORK_DIR/firewall-preflight-bin"
 mkdir -p "$firewall_bin"
