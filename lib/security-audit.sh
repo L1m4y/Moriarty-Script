@@ -35,7 +35,7 @@ security_audit_microcode() {
       printf '  [missing] %s is not installed\n' "$package"
     fi
   fi
-  printf '  Early initramfs loading is not inferred from package presence or the running revision; verify the actual boot image with lsinitcpio --early and the bootloader entry.\n'
+  printf '  Early initramfs loading is not inferred from package presence or the running revision; verify the actual boot image with the tool for your initramfs generator (for example lsinitcpio --early on mkinitcpio systems) and the bootloader entry or UKI.\n'
   printf '  early-load log evidence (current boot):\n'
   if ! command -v journalctl >/dev/null 2>&1; then
     printf '  [unavailable] journalctl is not installed\n'

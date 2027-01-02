@@ -122,8 +122,10 @@ bash moriarty.sh --audit-fingerprint
   the utility's exit status/output without reinterpreting it as a vulnerability count.
 - Package presence and the running revision do **not** prove that early
   microcode is included in the initramfs or loaded at the earliest boot stage.
-  Verify the actual image and bootloader entry with
-  `lsinitcpio --early /path/to/initramfs`. The report also inspects current-boot
+  Verify the actual image and bootloader entry with the tool for your
+  initramfs generator — for example `lsinitcpio --early /path/to/initramfs`
+  on mkinitcpio systems, or the corresponding listing/inspection tooling
+  for dracut images and UKIs. The report also inspects current-boot
   `journalctl` microcode messages: an explicit “Updated early from” line is
   positive evidence; its absence is inconclusive when no newer update was needed.
   A custom kernel/bootloader may need separate configuration.
